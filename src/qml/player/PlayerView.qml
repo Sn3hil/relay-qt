@@ -1,0 +1,311 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+import Relay.Player 1.0
+
+Item {
+    id: root
+    required property var theme
+    required property var mpvController
+    required property var playbackCoordinator
+    required property var appController
+    required property var rootWindow
+    property var themeManager: null
+    property var pluginManager: null
+
+    property bool osdVisible: true
+    property string activeSidebarId: ""
+    readonly property bool active: playbackCoordinator ? playbackCoordinator.active : false
+    readonly property string customOsdSource: themeManager ? themeManager.customOsdUrl : ""
+
+    signal exitRequested()
+
+    anchors.fill: parent
+    focus: active
+
+    onActiveChanged: {
+        if (active) {
+            forceActiveFocus();
+            wakeOsd();
+        } else {
+            osdHideTimer.stop();
+            activeSidebarId = "";
+        }
+    }
+
+    function wakeOsd() {
+        osdVisible = true;
+        osdHideTimer.restart();
+    }
+
+    function toggleFullscreen() {
+        if (!rootWindow) return;
+        if (rootWindow.visibility === Window.FullScreen) {
+            rootWindow.showNormal();
+        } else {
+            rootWindow.showFullScreen();
+        }
+    }
+
+    function toggleSidebar(pluginId) {
+        activeSidebarId = (activeSidebarId === pluginId) ? "" : pluginId;
+        if (activeSidebarId === "") forceActiveFocus();
+    }
+
+    Timer {
+        id: osdHideTimer
+        interval: 3000
+        repeat: false
+        onTriggered: {
+            if (!mpvController.paused && (!osdLoader.item || !osdLoader.item.keepOsdOpen)) {
+                root.osdVisible = false;
+            }
+        }
+    }
+
+    Connections {
+        target: mpvController
+        function onPausedChanged() {
+            if (mpvController.paused) {
+                root.osdVisible = true;
+                osdHideTimer.stop();
+            } else {
+                osdHideTimer.restart();
+            }
+        }
+    }
+
+    Connections {
+        target: root.pluginManager
+        function onSidebarVisibilityRequested(pluginId, mode) {
+            if (mode === 1) root.activeSidebarId = pluginId;
+            else if (mode === 0 && root.activeSidebarId === pluginId) root.activeSidebarId = "";
+            else if (mode === -1) root.toggleSidebar(pluginId);
+        }
+        function onActivePluginsChanged() {
+            if (root.activeSidebarId.length > 0 && root.pluginManager &&
+                !root.pluginManager.isPluginEnabled(root.activeSidebarId)) {
+                root.activeSidebarId = "";
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#000000"
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // Main Video + OSD Canvas
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            MpvItem {
+                id: mpvSurface
+                anchors.fill: parent
+                controller: root.mpvController
+            }
+
+            // Hover & click surface over video (underneath OSD controls)
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.LeftButton
+                cursorShape: root.osdVisible ? Qt.ArrowCursor : Qt.BlankCursor
+                onPositionChanged: root.wakeOsd()
+                onClicked: {
+                    root.forceActiveFocus();
+                    root.wakeOsd();
+                    mpvController.togglePause();
+                }
+                onDoubleClicked: root.toggleFullscreen()
+            }
+
+            // Customizable OSD Loader (defaults to PlayerOsd.qml; swappable by theme plugins)
+            Loader {
+                id: osdLoader
+                anchors.fill: parent
+                source: root.customOsdSource.length > 0 ? root.customOsdSource : Qt.resolvedUrl("PlayerOsd.qml")
+
+                onLoaded: {
+                    if (!item) return;
+                    item.theme = Qt.binding(function() { return root.theme; });
+                    item.player = Qt.binding(function() { return root.mpvController; });
+                    item.appController = Qt.binding(function() { return root.appController; });
+                    item.mediaTitle = Qt.binding(function() { return playbackCoordinator.currentTitle; });
+                    item.mediaSubtitle = Qt.binding(function() { return playbackCoordinator.currentSubtitle; });
+                    item.osdVisible = Qt.binding(function() { return root.osdVisible; });
+                    item.loadingStream = Qt.binding(function() { return playbackCoordinator.loading; });
+                    item.isFullscreen = Qt.binding(function() {
+                        return rootWindow && rootWindow.visibility === Window.FullScreen;
+                    });
+                    item.nextEpisodeReady = Qt.binding(function() { return playbackCoordinator.nextEpisodeReady; });
+                    item.nextEpisodeLabel = Qt.binding(function() { return playbackCoordinator.nextEpisodeLabel; });
+                    if (item.hasOwnProperty("sidebars")) {
+                        item.sidebars = Qt.binding(function() {
+                            return root.pluginManager ? root.pluginManager.activeSidebars : [];
+                        });
+                    }
+                    if (item.hasOwnProperty("activeSidebarId")) {
+                        item.activeSidebarId = Qt.binding(function() { return root.activeSidebarId; });
+                    }
+                }
+
+                Connections {
+                    target: osdLoader.item
+                    ignoreUnknownSignals: true
+                    function onUserInteracted() { root.wakeOsd(); }
+                    function onClosePlayerRequested() { root.exitRequested(); }
+                    function onToggleFullscreenRequested() { root.toggleFullscreen(); }
+                    function onTriggerNextEpisodeRequested() { playbackCoordinator.playNextEpisode(); }
+                    function onToggleSidebarRequested(pluginId) { root.toggleSidebar(pluginId); }
+                }
+            }
+
+            // Plugin OSD overlays (ui.osdOverlay)
+            Repeater {
+                model: root.pluginManager ? root.pluginManager.activeOsdOverlays : []
+                delegate: Loader {
+                    required property var modelData
+                    anchors.fill: parent
+                    source: modelData.qmlUrl
+                    onLoaded: {
+                        if (!item) return;
+                        item.pluginApi = root.pluginManager.bridgeForPlugin(modelData.pluginId);
+                        if (item.hasOwnProperty("theme")) item.theme = Qt.binding(function() { return root.theme; });
+                    }
+                }
+            }
+        }
+
+        // Collapsible Plugin Sidebar Drawer (Apple spring-like slide + fade)
+        Item {
+            id: sidebarContainer
+            readonly property bool shown: root.activeSidebarId.length > 0
+            readonly property int targetWidth: {
+                if (!root.pluginManager || root.activeSidebarId.length === 0) return 0;
+                var list = root.pluginManager.activeSidebars;
+                for (var i = 0; i < list.length; ++i) {
+                    if (list[i].pluginId === root.activeSidebarId) return list[i].width || 340;
+                }
+                return 340;
+            }
+            Layout.fillHeight: true
+            Layout.preferredWidth: shown ? targetWidth : 0
+            opacity: shown ? 1.0 : 0.0
+            visible: Layout.preferredWidth > 1 || opacity > 0.01
+            clip: true
+
+            Behavior on Layout.preferredWidth {
+                NumberAnimation {
+                    duration: theme.animSlide
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveEnter
+                }
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveStandard
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 1
+                color: theme.surfaceBorder
+                z: 2
+            }
+
+            Repeater {
+                model: root.pluginManager ? root.pluginManager.activeSidebars : []
+                delegate: Loader {
+                    required property var modelData
+                    anchors.fill: parent
+                    active: root.visible
+                    visible: root.activeSidebarId === modelData.pluginId
+                    source: modelData.qmlUrl
+                    onLoaded: {
+                        if (!item) return;
+                        item.pluginApi = root.pluginManager.bridgeForPlugin(modelData.pluginId);
+                        if (item.hasOwnProperty("theme")) item.theme = Qt.binding(function() { return root.theme; });
+                    }
+                }
+            }
+        }
+    }
+
+    // Keyboard shortcuts (check plugin actions first; Escape on non-repeat KeyRelease)
+    Keys.onPressed: function(event) {
+        root.wakeOsd();
+        if (root.pluginManager && root.pluginManager.dispatchKeyEvent(event.key, event.modifiers)) {
+            event.accepted = true;
+            return;
+        }
+        if (mpvController.hasExplicitInputBinding(event.key, event.modifiers, event.text)) {
+            if (mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
+                event.accepted = true;
+                return;
+            }
+        }
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_K) {
+            mpvController.togglePause();
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Left) {
+            mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? -30 : -5);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Right) {
+            mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? 30 : 5);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_J) {
+            mpvController.seekRelative(-10);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_L) {
+            mpvController.seekRelative(10);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Up) {
+            mpvController.setVolume(mpvController.volume + 5);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Down) {
+            mpvController.setVolume(mpvController.volume - 5);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_M) {
+            mpvController.setMuted(!mpvController.muted);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_F) {
+            root.toggleFullscreen();
+            event.accepted = true;
+        } else if (event.key === Qt.Key_S) {
+            mpvController.setSubVisible(!mpvController.subVisible);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_N && playbackCoordinator.nextEpisodeReady) {
+            playbackCoordinator.playNextEpisode();
+            event.accepted = true;
+        } else if (mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
+            event.accepted = true;
+        }
+    }
+
+    Keys.onReleased: function(event) {
+        if (event.key === Qt.Key_Escape && !event.isAutoRepeat) {
+            event.accepted = true;
+            if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
+                osdLoader.item.activePopup = "";
+            } else if (root.activeSidebarId.length > 0) {
+                root.activeSidebarId = "";
+                root.forceActiveFocus();
+            } else if (rootWindow && rootWindow.visibility === Window.FullScreen) {
+                rootWindow.showNormal();
+            } else {
+                root.exitRequested();
+            }
+        }
+    }
+}

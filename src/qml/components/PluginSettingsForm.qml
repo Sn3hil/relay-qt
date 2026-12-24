@@ -1,0 +1,491 @@
+import QtQuick
+import QtQuick.Dialogs
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: root
+    required property var theme
+    property var schema: []
+    property var pluginApi: null
+    property var pluginManager: null
+
+    spacing: 12
+
+    Repeater {
+        model: root.schema
+
+        delegate: Item {
+            id: fieldItem
+            required property var modelData
+            readonly property string fieldKey: modelData.key || ""
+            readonly property string fieldType: modelData.type || "string"
+            property var currentValue: pluginApi ? pluginApi.settings.get(fieldKey) : modelData.default
+            property bool recordingKey: false
+            property bool showSecret: false
+            property bool selectOpen: false
+
+            Layout.fillWidth: true
+            implicitHeight: fieldCol.implicitHeight
+
+            Connections {
+                target: pluginApi ? pluginApi.settings : null
+                function onChanged(k, v) {
+                    if (k === fieldItem.fieldKey) {
+                        fieldItem.currentValue = v;
+                    }
+                }
+            }
+
+            FileDialog {
+                id: fileDlg
+                title: "Select " + (modelData.label || fieldKey)
+                nameFilters: modelData.filters || ["All files (*)"]
+                onAccepted: {
+                    var p = selectedFile.toString().replace("file://", "");
+                    if (pluginApi) pluginApi.settings.set(fieldKey, p);
+                }
+            }
+
+            FolderDialog {
+                id: dirDlg
+                title: "Select " + (modelData.label || fieldKey)
+                onAccepted: {
+                    var p = selectedFolder.toString().replace("file://", "");
+                    if (pluginApi) pluginApi.settings.set(fieldKey, p);
+                }
+            }
+
+            ColumnLayout {
+                id: fieldCol
+                width: parent.width
+                spacing: 6
+
+                // Label + description
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            text: modelData.label || fieldKey
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.family: theme.fontFamilyBody
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            visible: Boolean(modelData.description)
+                            Layout.fillWidth: true
+                            text: modelData.description || ""
+                            textFormat: Text.PlainText
+                            color: theme.textMuted
+                            font.family: theme.fontFamilyBody
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    // Bool toggle inline
+                    Rectangle {
+                        visible: fieldType === "bool"
+                        width: 44
+                        height: 24
+                        radius: 12
+                        color: Boolean(fieldItem.currentValue) ? theme.primaryCtaBg : theme.surfaceElevated
+                        border.color: Boolean(fieldItem.currentValue) ? theme.primaryCtaBg : theme.surfaceBorder
+                        border.width: 1
+
+                        Rectangle {
+                            width: 18
+                            height: 18
+                            radius: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: Boolean(fieldItem.currentValue) ? 23 : 3
+                            color: Boolean(fieldItem.currentValue) ? theme.primaryCtaFg : theme.textSecondary
+                            Behavior on x { NumberAnimation { duration: 120 } }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (pluginApi) pluginApi.settings.set(fieldKey, !Boolean(fieldItem.currentValue))
+                        }
+                    }
+                }
+
+                // String / Secret / Color text input
+                RowLayout {
+                    visible: fieldType === "string" || fieldType === "secret" || fieldType === "color"
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Rectangle {
+                        visible: fieldType === "color"
+                        width: 36
+                        height: 36
+                        radius: 8
+                        color: String(fieldItem.currentValue || "#FFFFFF")
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 38
+                        radius: 10
+                        color: theme.surfaceElevated
+                        border.color: txtInput.activeFocus ? theme.surfaceBorderStrong : theme.surfaceBorder
+                        border.width: 1
+
+                        TextInput {
+                            id: txtInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: theme.textPrimary
+                            font.family: theme.fontFamilyBody
+                            font.pixelSize: 13
+                            echoMode: (fieldType === "secret" && !fieldItem.showSecret)
+                                      ? TextInput.Password : TextInput.Normal
+                            text: fieldItem.currentValue !== undefined && fieldItem.currentValue !== null
+                                  ? String(fieldItem.currentValue) : ""
+                            onEditingFinished: if (pluginApi) pluginApi.settings.set(fieldKey, text)
+
+                            Text {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                text: modelData.placeholder || ""
+                                color: theme.textMuted
+                                font.pixelSize: 13
+                                visible: !txtInput.text
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: fieldType === "secret"
+                        implicitWidth: 56
+                        height: 38
+                        radius: 10
+                        color: theme.surfaceElevated
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        Text {
+                            anchors.centerIn: parent
+                            text: fieldItem.showSecret ? "Hide" : "Show"
+                            textFormat: Text.PlainText
+                            color: theme.textSecondary
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: fieldItem.showSecret = !fieldItem.showSecret
+                        }
+                    }
+                }
+
+                // Int / Float stepper
+                RowLayout {
+                    visible: fieldType === "int" || fieldType === "float"
+                    spacing: 8
+
+                    Rectangle {
+                        width: 34; height: 34; radius: 8
+                        color: theme.surfaceElevated
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        MaterialIcon { anchors.centerIn: parent; icon: "remove"; size: 17; color: theme.textPrimary }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (!pluginApi) return;
+                                var step = Number(modelData.step || 1);
+                                var minV = modelData.min !== undefined ? Number(modelData.min) : -999999;
+                                var next = Math.max(minV, Number(fieldItem.currentValue || 0) - step);
+                                if (fieldType === "int") next = Math.round(next);
+                                pluginApi.settings.set(fieldKey, next);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 110; height: 34; radius: 8
+                        color: theme.surfaceElevated
+                        border.color: numInput.activeFocus ? theme.surfaceBorderStrong : theme.surfaceBorder
+                        border.width: 1
+                        TextInput {
+                            id: numInput
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            horizontalAlignment: TextInput.AlignHCenter
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: theme.textPrimary
+                            font.pixelSize: 13
+                            text: fieldItem.currentValue !== undefined ? String(fieldItem.currentValue) : "0"
+                            onEditingFinished: {
+                                if (!pluginApi) return;
+                                var parsed = Number(text);
+                                if (isNaN(parsed)) return;
+                                if (modelData.min !== undefined) parsed = Math.max(Number(modelData.min), parsed);
+                                if (modelData.max !== undefined) parsed = Math.min(Number(modelData.max), parsed);
+                                if (fieldType === "int") parsed = Math.round(parsed);
+                                pluginApi.settings.set(fieldKey, parsed);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 34; height: 34; radius: 8
+                        color: theme.surfaceElevated
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        MaterialIcon { anchors.centerIn: parent; icon: "add"; size: 17; color: theme.textPrimary }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (!pluginApi) return;
+                                var step = Number(modelData.step || 1);
+                                var maxV = modelData.max !== undefined ? Number(modelData.max) : 999999;
+                                var next = Math.min(maxV, Number(fieldItem.currentValue || 0) + step);
+                                if (fieldType === "int") next = Math.round(next);
+                                pluginApi.settings.set(fieldKey, next);
+                            }
+                        }
+                    }
+                }
+
+                // File / Directory picker
+                RowLayout {
+                    visible: fieldType === "file" || fieldType === "directory"
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 38
+                        radius: 10
+                        color: theme.surfaceElevated
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            verticalAlignment: Text.AlignVCenter
+                            text: String(fieldItem.currentValue || "") || "Default"
+                            textFormat: Text.PlainText
+                            color: fieldItem.currentValue ? theme.textPrimary : theme.textMuted
+                            font.pixelSize: 12
+                            elide: Text.ElideMiddle
+                        }
+                    }
+
+                    Rectangle {
+                        implicitWidth: 88
+                        height: 38
+                        radius: 10
+                        color: theme.surfaceElevated
+                        border.color: theme.surfaceBorderStrong
+                        border.width: 1
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Browse..."
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (fieldType === "file") fileDlg.open();
+                                else dirDlg.open();
+                            }
+                        }
+                    }
+                }
+
+                // Select dropdown
+                ColumnLayout {
+                    visible: fieldType === "select"
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 38
+                        radius: 10
+                        color: theme.surfaceElevated
+                        border.color: fieldItem.selectOpen ? theme.surfaceBorderStrong : theme.surfaceBorder
+                        border.width: 1
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: {
+                                var opts = modelData.options || [];
+                                for (var i = 0; i < opts.length; ++i) {
+                                    if (opts[i].value === fieldItem.currentValue) return opts[i].label || String(opts[i].value);
+                                }
+                                return String(fieldItem.currentValue || "Select...");
+                            }
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.pixelSize: 13
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: fieldItem.selectOpen = !fieldItem.selectOpen
+                        }
+                    }
+
+                    Rectangle {
+                        opacity: fieldItem.selectOpen ? 1.0 : 0.0
+                        visible: opacity > 0.01
+                        Layout.fillWidth: true
+                        implicitHeight: selCol.implicitHeight + 12
+                        radius: 10
+                        color: theme.surfaceMenu
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: theme.animFast
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: theme.curveEnter
+                            }
+                        }
+
+                        ColumnLayout {
+                            id: selCol
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            spacing: 2
+
+                            Repeater {
+                                model: modelData.options || []
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool isSel: modelData.value === fieldItem.currentValue
+                                    Layout.fillWidth: true
+                                    height: 32
+                                    radius: 6
+                                    color: isSel ? theme.surfaceActiveRow : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 10
+                                        text: modelData.label || String(modelData.value)
+                                        textFormat: Text.PlainText
+                                        color: theme.textPrimary
+                                        font.pixelSize: 13
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (pluginApi) pluginApi.settings.set(fieldKey, modelData.value);
+                                            fieldItem.selectOpen = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Keybind recorder
+                RowLayout {
+                    visible: fieldType === "keybind"
+                    spacing: 8
+
+                    Rectangle {
+                        id: keyRecBox
+                        implicitWidth: Math.max(150, keyLbl.implicitWidth + 28)
+                        height: 36
+                        radius: 10
+                        color: fieldItem.recordingKey ? theme.surfaceActiveRow : theme.surfaceElevated
+                        border.color: fieldItem.recordingKey ? theme.accent : theme.surfaceBorder
+                        border.width: 1
+                        focus: fieldItem.recordingKey
+
+                        Text {
+                            id: keyLbl
+                            anchors.centerIn: parent
+                            text: fieldItem.recordingKey
+                                  ? "Press shortcut..."
+                                  : (String(fieldItem.currentValue || "") || "Unbound")
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        Keys.onPressed: function(event) {
+                            if (!fieldItem.recordingKey) return;
+                            event.accepted = true;
+                            if (event.key === Qt.Key_Escape) {
+                                fieldItem.recordingKey = false;
+                                return;
+                            }
+                            if (pluginManager) {
+                                var seq = pluginManager.formatKeySequence(event.key, event.modifiers);
+                                if (seq.length > 0 && pluginApi) {
+                                    pluginApi.settings.set(fieldKey, seq);
+                                    fieldItem.recordingKey = false;
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                fieldItem.recordingKey = !fieldItem.recordingKey;
+                                if (fieldItem.recordingKey) keyRecBox.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: Boolean(fieldItem.currentValue)
+                        implicitWidth: 64
+                        height: 36
+                        radius: 10
+                        color: theme.surfaceElevated
+                        border.color: theme.surfaceBorder
+                        border.width: 1
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Clear"
+                            textFormat: Text.PlainText
+                            color: theme.textSecondary
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                fieldItem.recordingKey = false;
+                                if (pluginApi) pluginApi.settings.set(fieldKey, "");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

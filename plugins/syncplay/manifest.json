@@ -1,0 +1,87 @@
+{
+  "id": "relay.builtin.syncplay",
+  "name": "Syncplay",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "type": "extension",
+  "author": "Relay Built-in",
+  "description": "Synchronized watch parties inside Relay's embedded libmpv player with room participants and chat.",
+  "defaultEnabled": true,
+  "permissions": [
+    "player.read",
+    "player.control",
+    "network",
+    "ui.playerSidebar"
+  ],
+  "settingsSchema": [
+    {
+      "key": "host",
+      "type": "string",
+      "label": "Syncplay Server Host",
+      "placeholder": "syncplay.pl",
+      "default": "syncplay.pl"
+    },
+    {
+      "key": "port",
+      "type": "int",
+      "label": "Server Port",
+      "min": 1,
+      "max": 65535,
+      "default": 8999
+    },
+    {
+      "key": "useTls",
+      "type": "bool",
+      "label": "Use TLS Encryption",
+      "default": true
+    },
+    {
+      "key": "room",
+      "type": "string",
+      "label": "Default Room",
+      "placeholder": "movie-night",
+      "default": "relay-room"
+    },
+    {
+      "key": "username",
+      "type": "string",
+      "label": "Display Name",
+      "placeholder": "relay-user",
+      "default": "relay-user"
+    },
+    {
+      "key": "password",
+      "type": "secret",
+      "label": "Room / Server Password",
+      "placeholder": "Optional",
+      "default": ""
+    },
+    {
+      "key": "autoConnect",
+      "type": "bool",
+      "label": "Auto-connect when starting playback",
+      "default": false
+    },
+    {
+      "key": "hotkey",
+      "type": "keybind",
+      "label": "Toggle Syncplay Panel Shortcut",
+      "default": "Ctrl+Shift+S"
+    }
+  ],
+  "actions": [
+    {
+      "id": "toggle_syncplay",
+      "label": "Toggle Syncplay Panel",
+      "settingKey": "hotkey",
+      "defaultKeybind": "Ctrl+Shift+S"
+    }
+  ],
+  "ui": {
+    "playerSidebar": {
+      "title": "Syncplay",
+      "qml": "ui/Sidebar.qml",
+      "width": 340
+    }
+  }
+}

@@ -1,0 +1,219 @@
+#include "core/AuthManager.h"
+#include "core/Config.h"
+#include "core/PlaybackCoordinator.h"
+#include "core/RelayClient.h"
+#include "player/MpvController.h"
+#include "plugins/PluginManager.h"
+#include "plugins/ThemeManager.h"
+#include "ui/AppController.h"
+
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtTest/QtTest>
+
+using namespace relay::core;
+using namespace relay::player;
+using namespace relay::plugins;
+using namespace relay::ui;
+
+namespace {
+
+void writeTextFile(const QString &path, const QByteArray &content) {
+    QFileInfo fi(path);
+    QDir().mkpath(fi.absolutePath());
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+    f.write(content);
+    f.close();
+}
+
+} // namespace
+
+class TestPluginsAndThemes : public QObject {
+    Q_OBJECT
+
+private slots:
+    void rejectsPathTraversalInManifestsAndStorage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(resolveContainedPath(dir.path(), QStringLiteral("../outside.json")).isEmpty());
+        QVERIFY(resolveContainedPath(dir.path(), QStringLiteral("/etc/passwd")).isEmpty());
+        QVERIFY(!resolveContainedPath(dir.path(), QStringLiteral("notes/Movie.json")).isEmpty());
+    }
+
+    void discoversThemesAndPluginsPermissionsKeybindsAndStorage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString builtInDir = dir.filePath(QStringLiteral("builtin"));
+        const QString userDir = dir.filePath(QStringLiteral("user"));
+        const QString dataRoot = dir.filePath(QStringLiteral("data"));
+        const QString customNotesDir = dir.filePath(QStringLiteral("custom-notes"));
+        QDir().mkpath(builtInDir);
+        QDir().mkpath(userDir);
+        QDir().mkpath(customNotesDir);
+
+        // User theme plugin with custom OSD
+        writeTextFile(userDir + QStringLiteral("/ocean-theme/osd/CustomOsd.qml"),
+                      "import QtQuick\nItem { property var theme; property var player; property var appController; "
+                      "property string mediaTitle; property string mediaSubtitle; property bool osdVisible; "
+                      "property bool isFullscreen; property bool nextEpisodeReady; property string nextEpisodeLabel; "
+                      "property bool loadingStream: false; property bool keepOsdOpen: false }\n");
+        writeTextFile(userDir + QStringLiteral("/ocean-theme/manifest.json"),
+                      "{"
+                      "\"id\":\"com.test.ocean\","
+                      "\"name\":\"Ocean\","
+                      "\"version\":\"1.0.0\","
+                      "\"type\":\"theme\","
+                      "\"author\":\"Tester\","
+                      "\"theme\":{"
+                      "\"tokens\":{\"bgCanvas\":\"#020A12\",\"accent\":\"#33CCFF\"},"
+                      "\"osdQml\":\"osd/CustomOsd.qml\""
+                      "}"
+                      "}");
+
+        // Note-taking style extension plugin (tests keybind, storage, storage.userDir, sidebar)
+        writeTextFile(userDir + QStringLiteral("/notes/ui/Sidebar.qml"), "import QtQuick\nItem {}\n");
+        writeTextFile(userDir + QStringLiteral("/notes/manifest.json"),
+                      "{"
+                      "\"id\":\"com.test.notes\","
+                      "\"name\":\"Timestamp Notes\","
+                      "\"version\":\"1.0.0\","
+                      "\"type\":\"extension\","
+                      "\"defaultEnabled\":true,"
+                      "\"permissions\":[\"player.read\",\"storage\",\"storage.userDir\",\"ui.playerSidebar\"],"
+                      "\"settingsSchema\":["
+                      "{\"key\":\"hotkey\",\"type\":\"keybind\",\"label\":\"Capture\",\"default\":\"Ctrl+N\"},"
+                      "{\"key\":\"notesDir\",\"type\":\"directory\",\"label\":\"Folder\",\"default\":\"\"},"
+                      "{\"key\":\"token\",\"type\":\"secret\",\"label\":\"Token\",\"default\":\"\"}"
+                      "],"
+                      "\"actions\":["
+                      "{\"id\":\"capture_note\",\"label\":\"Capture\",\"settingKey\":\"hotkey\",\"defaultKeybind\":\"Ctrl+N\"}"
+                      "],"
+                      "\"ui\":{\"playerSidebar\":{\"title\":\"Notes\",\"qml\":\"ui/Sidebar.qml\",\"width\":360}}"
+                      "}");
+
+        // Malformed traversal plugin should be ignored with warning
+        writeTextFile(userDir + QStringLiteral("/evil/manifest.json"),
+                      "{"
+                      "\"id\":\"com.test.evil\","
+                      "\"name\":\"Evil\","
+                      "\"type\":\"extension\","
+                      "\"entryQml\":\"../../outside.qml\""
+                      "}");
+
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<MemorySecretStore>();
+        AuthManager auth(&cfg, store);
+        RelayClient client(&cfg, &auth);
+        MpvController mpv(&configDummy(&cfg));
+        PlaybackCoordinator playback(&client, &mpv);
+        AppController app(&cfg, &auth, &client, &playback);
+        ThemeManager themeMgr(&cfg);
+        PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
+        pm.setDirectories(builtInDir, userDir, dataRoot);
+
+        // Theme switching + partial token inheritance + customOsdUrl
+        QVERIFY(themeMgr.availableThemes().size() == 2);
+        themeMgr.selectTheme(QStringLiteral("com.test.ocean"));
+        QCOMPARE(themeMgr.tokens().value(QStringLiteral("bgCanvas")).toString(), QStringLiteral("#020A12"));
+        QCOMPARE(themeMgr.tokens().value(QStringLiteral("accent")).toString(), QStringLiteral("#33CCFF"));
+        QCOMPARE(themeMgr.tokens().value(QStringLiteral("surfaceDialog")).toString(), QStringLiteral("#141416"));
+        QVERIFY(themeMgr.customOsdUrl().endsWith(QStringLiteral("CustomOsd.qml")));
+
+        // Discovery warnings recorded evil plugin without crashing
+        QCOMPARE(pm.discoveryWarnings().size(), 1);
+        QCOMPARE(pm.plugins().size(), 1);
+        QCOMPARE(pm.activeSidebars().size(), 1);
+
+        // PluginBridge settings, secret store, storage containment, and userDir
+        auto *bridge = qobject_cast<PluginBridge *>(pm.bridgeForPlugin(QStringLiteral("com.test.notes")));
+        QVERIFY(bridge != nullptr);
+
+        bridge->settings()->set(QStringLiteral("token"), QStringLiteral("secret-xyz"));
+        QCOMPARE(bridge->settings()->get(QStringLiteral("token")).toString(), QStringLiteral("secret-xyz"));
+
+        QVERIFY(!bridge->storage()->writeJson(QStringLiteral("../escape.json"), QVariantMap{{QStringLiteral("a"), 1}}));
+        QVERIFY(bridge->storage()->writeJson(QStringLiteral("Arrival.json"),
+                                             QVariantMap{{QStringLiteral("title"), QStringLiteral("Arrival")}}));
+        QVERIFY(bridge->storage()->exists(QStringLiteral("Arrival.json")));
+        QCOMPARE(bridge->storage()->readJson(QStringLiteral("Arrival.json")).toMap().value(QStringLiteral("title")).toString(),
+                 QStringLiteral("Arrival"));
+
+        // User-selected directory storage
+        bridge->settings()->set(QStringLiteral("notesDir"), customNotesDir);
+        QVERIFY(bridge->storage()->writeJson(QStringLiteral("Custom.json"),
+                                             QVariantMap{{QStringLiteral("ok"), true}},
+                                             QStringLiteral("notesDir")));
+        QVERIFY(QFileInfo::exists(customNotesDir + QStringLiteral("/Custom.json")));
+
+        // Permission enforcement: notes did NOT ask for player.screenshot
+        const QVariantMap shot = bridge->player()->captureScreenshot(QStringLiteral("shot.png"), true);
+        QCOMPARE(shot.value(QStringLiteral("ok")).toBool(), false);
+
+        // Keybind dispatch & toggle disable
+        QSignalSpy actSpy(bridge->actions(), &PluginActionsProxy::triggered);
+        QVERIFY(pm.dispatchKeyEvent(Qt::Key_N, Qt::ControlModifier));
+        QCOMPARE(actSpy.count(), 1);
+        QCOMPARE(actSpy.takeFirst().at(0).toString(), QStringLiteral("capture_note"));
+
+        pm.setPluginEnabled(QStringLiteral("com.test.notes"), false);
+        QCOMPARE(pm.activeSidebars().size(), 0);
+        QVERIFY(!pm.dispatchKeyEvent(Qt::Key_N, Qt::ControlModifier));
+    }
+
+    void launchesAndCommunicatesWithSidecarPlugin() {
+        const QString catBin = QStandardPaths::findExecutable(QStringLiteral("cat"));
+        QVERIFY2(!catBin.isEmpty(), "cat executable required for sidecar echo test");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString builtInDir = dir.filePath(QStringLiteral("builtin"));
+        const QString userDir = dir.filePath(QStringLiteral("user"));
+        const QString dataRoot = dir.filePath(QStringLiteral("data"));
+        QDir().mkpath(builtInDir);
+        QDir().mkpath(userDir);
+
+        writeTextFile(userDir + QStringLiteral("/echo-sidecar/manifest.json"),
+                      "{"
+                      "\"id\":\"com.test.echo\","
+                      "\"name\":\"Echo Sidecar\","
+                      "\"version\":\"1.0.0\","
+                      "\"type\":\"sidecar\","
+                      "\"defaultEnabled\":true,"
+                      "\"permissions\":[\"process\"],"
+                      "\"sidecar\":{\"command\":\"cat\",\"args\":[]}"
+                      "}");
+
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<MemorySecretStore>();
+        AuthManager auth(&cfg, store);
+        RelayClient client(&cfg, &auth);
+        MpvController mpv(&cfg);
+        PlaybackCoordinator playback(&client, &mpv);
+        AppController app(&cfg, &auth, &client, &playback);
+        ThemeManager themeMgr(&cfg);
+        PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
+        pm.setDirectories(builtInDir, userDir, dataRoot);
+
+        QVERIFY(pm.isSidecarRunning(QStringLiteral("com.test.echo")));
+        QSignalSpy msgSpy(&pm, &PluginManager::sidecarMessageReceived);
+        QVERIFY(pm.sendSidecarMessage(QStringLiteral("com.test.echo"),
+                                      QJsonObject{{QStringLiteral("hello"), QStringLiteral("world")}}));
+        QTRY_COMPARE(msgSpy.count(), 1);
+        QCOMPARE(msgSpy.takeFirst().at(1).toJsonObject().value(QStringLiteral("hello")).toString(),
+                 QStringLiteral("world"));
+
+        pm.setPluginEnabled(QStringLiteral("com.test.echo"), false);
+        QVERIFY(!pm.isSidecarRunning(QStringLiteral("com.test.echo")));
+    }
+
+private:
+    static Config &configDummy(Config *c) { return *c; }
+};
+
+QTEST_MAIN(TestPluginsAndThemes)
+#include "test_plugins_and_themes.moc"

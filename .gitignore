@@ -1,0 +1,11 @@
+build/
+build-*/
+.cache/
+.direnv/
+result
+result-*
+compile_commands.json
+*.user
+.DS_Store
+Testing/
+docs/

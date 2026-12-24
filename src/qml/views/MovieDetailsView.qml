@@ -1,0 +1,432 @@
+import QtQuick
+import QtQuick.Effects
+import QtQuick.Layouts
+import "../components"
+
+Item {
+    id: root
+    required property var theme
+    required property var appController
+    property string movieGroupKey: ""
+
+    signal backRequested()
+    signal openMovie(string groupKey)
+    signal selectVersionRequested(string title, string year, var versions)
+
+    readonly property var movieData: {
+        if (!movieGroupKey || movieGroupKey.length === 0) return null;
+        var m = appController.movieByKey(movieGroupKey);
+        if (!m || !m.title) return null;
+        return {
+            groupKey: m.groupKey || "",
+            title: m.title || "",
+            year: m.year || "",
+            posterUrl: m.posterUrl || "",
+            backdropUrl: m.backdropUrl || "",
+            overview: m.overview || "",
+            versionCount: m.versionCount || 1,
+            accountId: m.primaryAccountId || 0,
+            torrentId: m.primaryTorrentId || 0,
+            fileId: m.primaryFileId || 0
+        };
+    }
+
+    function focusPrimary() {
+        scroller.contentY = 0;
+        playBtn.forceActiveFocus();
+    }
+
+    function triggerPlay() {
+        if (!root.movieData) return;
+        var versions = appController.movieVersionsForKey(root.movieGroupKey);
+        if (versions.length > 1) {
+            root.selectVersionRequested(
+                root.movieData.title, root.movieData.year, versions);
+        } else {
+            appController.playMovieVersion(
+                root.movieData.accountId,
+                root.movieData.torrentId,
+                root.movieData.fileId,
+                root.movieData.title,
+                root.movieData.year);
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: theme.bgCanvas
+    }
+
+    Flickable {
+        id: scroller
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: contentCol.implicitHeight + 48
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+
+        ColumnLayout {
+            id: contentCol
+            width: scroller.width
+            spacing: 24
+
+            // Hero section
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.max(430, Math.min(560, theme.sp(530)))
+
+                Image {
+                    id: backdropRaw
+                    anchors.fill: parent
+                    source: root.movieData ? appController.thumbnailSource(root.movieData.backdropUrl || root.movieData.posterUrl) : ""
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    sourceSize: Qt.size(1280, 720)
+                    visible: false
+                }
+
+                MultiEffect {
+                    source: backdropRaw
+                    anchors.fill: backdropRaw
+                    blurEnabled: true
+                    blurMax: 32
+                    blur: 0.35
+                    opacity: backdropRaw.status === Image.Ready ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: 280
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: theme.curveStandard
+                        }
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#59000000" }
+                        GradientStop { position: 0.65; color: "#99000000" }
+                        GradientStop { position: 1.0; color: theme.bgCanvas }
+                    }
+                }
+
+                // Top-left Back pill
+                Rectangle {
+                    id: backPill
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 24
+                    implicitWidth: backRow.implicitWidth + 24
+                    implicitHeight: Math.max(32, theme.sp(36))
+                    radius: implicitHeight / 2
+                    color: backHover.containsMouse ? "#CC202023" : "#99141416"
+                    border.color: backPill.activeFocus ? "#FFFFFF" : theme.surfaceDialogBorder
+                    border.width: backPill.activeFocus ? 2 : 1
+                    scale: backHover.pressed ? 0.96 : 1.0
+                    activeFocusOnTab: true
+
+                    Keys.onDownPressed: playBtn.forceActiveFocus()
+                    Keys.onRightPressed: playBtn.forceActiveFocus()
+                    Keys.onReturnPressed: root.backRequested()
+                    Keys.onEnterPressed: root.backRequested()
+                    Keys.onSpacePressed: root.backRequested()
+
+                    Behavior on color { ColorAnimation { duration: theme.animFast } }
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: theme.animFast
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: theme.curveMicro
+                        }
+                    }
+
+                    RowLayout {
+                        id: backRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        MaterialIcon {
+                            icon: "arrow_back"
+                            size: 16
+                            scaleFactor: theme.uiScale
+                            color: theme.textPrimary
+                        }
+                        Text {
+                            text: "Back"
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.family: theme.fontFamilyBody
+                            font.pixelSize: theme.sp(13)
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    MouseArea {
+                        id: backHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.backRequested()
+                    }
+                }
+
+                // Centered Hero Grid (Poster + Details)
+                RowLayout {
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: 8
+                    width: Math.min(parent.width - (root.width < 720 ? 40 : 96), theme.sp(860))
+                    spacing: root.width < 720 ? 22 : theme.sp(64)
+
+                    Rectangle {
+                        Layout.preferredWidth: root.width < 760 ? theme.sp(168) : theme.sp(258)
+                        Layout.preferredHeight: root.width < 760 ? theme.sp(224) : theme.sp(342)
+                        radius: 22
+                        color: theme.surfaceElevated
+
+                        RoundedImage {
+                            anchors.fill: parent
+                            radius: 22
+                            source: root.movieData
+                                    ? appController.thumbnailSource(root.movieData.posterUrl, 22, 258, 342)
+                                    : ""
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            width: parent.width - 32
+                            visible: root.movieData && !root.movieData.posterUrl
+                            text: root.movieData ? root.movieData.title : ""
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.family: theme.fontFamilyHeading
+                            font.pixelSize: theme.sp(22)
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 14
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.movieData ? root.movieData.title : ""
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.family: theme.fontFamilyHeading
+                            font.pixelSize: theme.sp(38)
+                            font.bold: true
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                        }
+
+                        Text {
+                            visible: text.length > 0
+                            text: root.movieData ? root.movieData.year : ""
+                            textFormat: Text.PlainText
+                            color: theme.textSecondary
+                            font.family: theme.fontFamilyBody
+                            font.pixelSize: theme.sp(20)
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: theme.sp(420)
+                            text: root.movieData ? root.movieData.overview : ""
+                            textFormat: Text.PlainText
+                            color: theme.textPrimary
+                            font.family: theme.fontFamilyBody
+                            font.pixelSize: theme.sp(16)
+                            lineHeight: 1.35
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 6
+                            elide: Text.ElideRight
+                        }
+
+                        RowLayout {
+                            spacing: 14
+                            Layout.topMargin: 8
+
+                            // Primary Play CTA only
+                            Rectangle {
+                                id: playBtn
+                                implicitWidth: playCtaRow.implicitWidth + 36
+                                implicitHeight: Math.max(40, theme.sp(44))
+                                radius: implicitHeight / 2
+                                color: playHover.containsMouse ? "#E8E8EE" : theme.primaryCtaBg
+                                scale: playHover.pressed ? 0.96 : (playBtn.activeFocus ? 1.03 : 1.0)
+                                activeFocusOnTab: true
+
+                                Rectangle {
+                                    visible: playBtn.activeFocus
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    radius: parent.radius + 3
+                                    color: "transparent"
+                                    border.color: "#FFFFFF"
+                                    border.width: 2
+                                }
+
+                                Keys.onUpPressed: backPill.forceActiveFocus()
+                                Keys.onLeftPressed: backPill.forceActiveFocus()
+                                Keys.onDownPressed: {
+                                    if (moreList.count > 0) {
+                                        if (moreList.currentIndex < 0) moreList.currentIndex = 0;
+                                        moreList.forceActiveFocus();
+                                        scroller.contentY = Math.max(0, scroller.contentHeight - scroller.height);
+                                    }
+                                }
+                                Keys.onReturnPressed: root.triggerPlay()
+                                Keys.onEnterPressed: root.triggerPlay()
+                                Keys.onSpacePressed: root.triggerPlay()
+
+                                Behavior on color { ColorAnimation { duration: theme.animFast } }
+                                Behavior on scale {
+                                    NumberAnimation {
+                                        duration: theme.animFast
+                                        easing.type: Easing.BezierSpline
+                                        easing.bezierCurve: theme.curveMicro
+                                    }
+                                }
+
+                                RowLayout {
+                                    id: playCtaRow
+                                    anchors.centerIn: parent
+                                    spacing: 8
+                                    MaterialIcon {
+                                        icon: "play_arrow"
+                                        size: 20
+                                        scaleFactor: theme.uiScale
+                                        color: theme.primaryCtaFg
+                                    }
+                                    Text {
+                                        text: root.movieData && root.movieData.versionCount > 1
+                                              ? "Play (" + root.movieData.versionCount + ")"
+                                              : "Play"
+                                        textFormat: Text.PlainText
+                                        color: theme.primaryCtaFg
+                                        font.family: theme.fontFamilyBody
+                                        font.pixelSize: theme.sp(17)
+                                        font.weight: Font.Medium
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: playHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.triggerPlay()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // More Movies carousel (randomized + horizontal arrows)
+            ColumnLayout {
+                visible: (appController.homeMovies || []).length > 1
+                Layout.fillWidth: true
+                Layout.leftMargin: theme.sp(39)
+                Layout.rightMargin: theme.sp(39)
+                spacing: 16
+
+                Text {
+                    text: "More in library"
+                    textFormat: Text.PlainText
+                    color: theme.textPrimary
+                    font.family: theme.fontFamilyHeading
+                    font.pixelSize: theme.sp(20)
+                    font.weight: Font.DemiBold
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.round(236 * theme.uiScale) + 12
+
+                    ListView {
+                        id: moreList
+                        anchors.fill: parent
+                        orientation: ListView.Horizontal
+                        spacing: theme.sp(22)
+                        cacheBuffer: 420
+                        clip: true
+                        activeFocusOnTab: count > 0
+                        model: appController.homeMovies
+
+                        onActiveFocusChanged: {
+                            if (activeFocus) {
+                                if (currentIndex < 0 && count > 0) currentIndex = 0;
+                                scroller.contentY = Math.max(0, scroller.contentHeight - scroller.height);
+                            }
+                        }
+
+                        Keys.onLeftPressed: {
+                            if (currentIndex > 0) {
+                                currentIndex -= 1;
+                                moreNav.ensureIndexVisible(currentIndex, Math.round(178 * theme.uiScale), theme.sp(22));
+                            }
+                        }
+                        Keys.onRightPressed: {
+                            if (currentIndex + 1 < count) {
+                                currentIndex += 1;
+                                moreNav.ensureIndexVisible(currentIndex, Math.round(178 * theme.uiScale), theme.sp(22));
+                            }
+                        }
+                        Keys.onUpPressed: {
+                            scroller.contentY = 0;
+                            playBtn.forceActiveFocus();
+                        }
+                        Keys.onReturnPressed: if (currentItem) currentItem.activate()
+                        Keys.onEnterPressed: if (currentItem) currentItem.activate()
+                        Keys.onSpacePressed: if (currentItem) currentItem.activate()
+
+                        delegate: Item {
+                            id: moreDel
+                            required property int index
+                            required property var modelData
+
+                            readonly property bool notCurrent: modelData.groupKey !== root.movieGroupKey
+                            visible: notCurrent
+                            width: visible ? Math.round(178 * theme.uiScale) : 0
+                            height: Math.round(236 * theme.uiScale)
+
+                            function activate() {
+                                if (!visible) return;
+                                moreList.currentIndex = index;
+                                scroller.contentY = 0;
+                                root.openMovie(modelData.groupKey);
+                            }
+
+                            PosterCard {
+                                anchors.fill: parent
+                                cardWidth: Math.round(178 * theme.uiScale)
+                                cardHeight: Math.round(236 * theme.uiScale)
+                                theme: root.theme
+                                keyboardFocused: moreList.activeFocus && moreList.currentIndex === moreDel.index
+                                title: moreDel.modelData.title || ""
+                                subtitle: moreDel.modelData.year || ""
+                                imageUrl: appController.thumbnailSource(moreDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 236)
+                                showProgress: (moreDel.modelData.percent || 0) > 0
+                                progressPercent: moreDel.modelData.percent || 0
+                                onClicked: moreDel.activate()
+                            }
+                        }
+                    }
+
+                    CarouselNavButtons {
+                        id: moreNav
+                        anchors.fill: parent
+                        theme: root.theme
+                        targetList: moreList
+                        outerFlickable: scroller
+                        allowVerticalWheelFallback: true
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Relay
+GenericName=Media Client
+Comment=Native Relay library browser and libmpv video player
+Exec=relay-qt %u
+Icon=dev.relay.client
+Terminal=false
+Categories=AudioVideo;Video;Player;Qt;
+StartupNotify=true
+StartupWMClass=dev.relay.client

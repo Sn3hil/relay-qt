@@ -1,0 +1,541 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Window
+import "theme"
+import "components"
+import "views"
+import "player"
+
+ApplicationWindow {
+    id: rootWindow
+    width: 1280
+    height: 832
+    minimumWidth: 480
+    minimumHeight: 420
+    visible: true
+    title: "Relay"
+    color: theme.bgCanvas
+
+    property string activeTab: "movies" // "home" | "movies" | "shows" | "settings"
+    property string subPage: ""         // "" | "movieDetails" | "showDetails"
+    property string selectedMovieKey: ""
+    property bool keyringWarningDismissed: false
+    property bool uiScaleHudReady: false
+
+    ThemeTokens {
+        id: theme
+        themeManager: ctxThemeManager
+        appConfig: ctxConfig
+        onUiScaleChanged: {
+            if (!rootWindow.uiScaleHudReady) {
+                rootWindow.uiScaleHudReady = true;
+                return;
+            }
+            scaleHudTimer.restart();
+        }
+    }
+
+    Component.onCompleted: {
+        uiScaleHudReady = true;
+    }
+
+    function switchTab(tabId) {
+        if (!ctxAuth.authenticated || playerView.active) return;
+        activeTab = tabId;
+        subPage = "";
+        if (tabId === "settings") {
+            settingsView.focusPrimary();
+        } else {
+            browseView.focusPrimary(false);
+        }
+    }
+
+    function openMovieByKey(groupKey) {
+        if (!groupKey || groupKey.length === 0) return;
+        selectedMovieKey = groupKey;
+        subPage = "movieDetails";
+        movieDetailsView.focusPrimary();
+    }
+
+    function openShowByTitle(showTitle, startYear) {
+        ctxApp.openShowDetails(showTitle, startYear);
+        subPage = "showDetails";
+        showDetailsView.focusPrimary();
+    }
+
+    function isEditableItem(item) {
+        if (!item) return false;
+        return item.cursorPosition !== undefined || item.canPaste !== undefined;
+    }
+
+    Timer {
+        id: scaleHudTimer
+        interval: 950
+        repeat: false
+    }
+
+    // Global Keyboard Navigation & Instant Type-to-Search (Alt+1..4, Ctrl+F, Escape, Alt+Left)
+    Item {
+        id: globalKeyScope
+        anchors.fill: parent
+
+        Shortcut {
+            sequences: ["Alt+1"]
+            enabled: ctxAuth.authenticated && !playerView.active
+            onActivated: rootWindow.switchTab("home")
+        }
+        Shortcut {
+            sequences: ["Alt+2"]
+            enabled: ctxAuth.authenticated && !playerView.active
+            onActivated: rootWindow.switchTab("movies")
+        }
+        Shortcut {
+            sequences: ["Alt+3"]
+            enabled: ctxAuth.authenticated && !playerView.active
+            onActivated: rootWindow.switchTab("shows")
+        }
+        Shortcut {
+            sequences: ["Alt+4"]
+            enabled: ctxAuth.authenticated && !playerView.active
+            onActivated: rootWindow.switchTab("settings")
+        }
+        Shortcut {
+            sequences: ["Ctrl+F", "/"]
+            enabled: ctxAuth.authenticated && !playerView.active && rootWindow.subPage === "" &&
+                     !rootWindow.isEditableItem(rootWindow.activeFocusItem)
+            onActivated: {
+                if (rootWindow.activeTab === "settings") rootWindow.switchTab("movies");
+                topNav.focusSearch();
+            }
+        }
+        Shortcut {
+            sequences: ["Alt+Left", "Back"]
+            enabled: ctxAuth.authenticated && !playerView.active
+            onActivated: {
+                if (versionDialog.open) {
+                    versionDialog.open = false;
+                } else if (rootWindow.subPage === "movieDetails") {
+                    rootWindow.subPage = "";
+                    browseView.focusPrimary(true);
+                } else if (rootWindow.subPage === "showDetails") {
+                    if (showDetailsView.seasonMenuOpen) showDetailsView.seasonMenuOpen = false;
+                    else if (showDetailsView.selectedEpisodeIndex >= 0) showDetailsView.selectedEpisodeIndex = -1;
+                    else {
+                        rootWindow.subPage = "";
+                        browseView.focusPrimary(true);
+                    }
+                }
+            }
+        }
+    }
+
+    // Headless background plugin entries (entryQml)
+    Repeater {
+        model: ctxPluginManager ? ctxPluginManager.activeEntryPlugins : []
+        delegate: Loader {
+            required property var modelData
+            source: modelData.qmlUrl
+            onLoaded: {
+                if (!item) return;
+                item.pluginApi = ctxPluginManager.bridgeForPlugin(modelData.pluginId);
+            }
+        }
+    }
+
+    // Authenticated library & settings stack with smooth Apple HIG slide + fade transitions
+    Item {
+        id: mainWorkspace
+        anchors.fill: parent
+        opacity: (ctxAuth.authenticated && !ctxAuth.initializing && !playerView.active) ? 1.0 : 0.0
+        visible: opacity > 0.01
+
+        onVisibleChanged: {
+            if (visible && !playerView.active && rootWindow.subPage === "") {
+                browseView.focusPrimary(false);
+            }
+        }
+
+        Keys.onPressed: function(event) {
+            if (playerView.active || versionDialog.open || !ctxAuth.authenticated) return;
+
+            if (event.key === Qt.Key_Escape) {
+                if (rootWindow.subPage === "showDetails") {
+                    if (showDetailsView.seasonMenuOpen) {
+                        showDetailsView.seasonMenuOpen = false;
+                        event.accepted = true;
+                    } else {
+                        rootWindow.subPage = "";
+                        browseView.focusPrimary(true);
+                        event.accepted = true;
+                    }
+                    return;
+                }
+                if (rootWindow.subPage === "movieDetails") {
+                    rootWindow.subPage = "";
+                    browseView.focusPrimary(true);
+                    event.accepted = true;
+                    return;
+                }
+                if (topNav.searchExpanded || topNav.searchText.length > 0) {
+                    topNav.clearAndCloseSearch();
+                    browseView.focusPrimary(true);
+                    event.accepted = true;
+                    return;
+                }
+            }
+
+            // Type-to-search automatically on Movies / TV Shows sections
+            if (rootWindow.subPage === "" &&
+                (rootWindow.activeTab === "movies" || rootWindow.activeTab === "shows") &&
+                !rootWindow.isEditableItem(rootWindow.activeFocusItem)) {
+                var cleanMods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
+                if (event.key === Qt.Key_Backspace && cleanMods === 0 && ctxApp.moviesModel.searchQuery.length > 0) {
+                    event.accepted = true;
+                    topNav.focusSearch();
+                    return;
+                }
+                if (cleanMods === 0 && event.text && event.text.length === 1) {
+                    var ch = event.text;
+                    if (ch >= "!" && ch <= "~" && ch !== "/") {
+                        event.accepted = true;
+                        topNav.appendSearchAndFocus(ch);
+                        return;
+                    }
+                }
+            }
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: theme.animMedium
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveStandard
+            }
+        }
+
+        BrowseView {
+            id: browseView
+            readonly property bool shown: rootWindow.subPage === "" && rootWindow.activeTab !== "settings"
+            anchors.fill: parent
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            theme: theme
+            appController: ctxApp
+            mode: rootWindow.activeTab
+            onOpenMovie: function(groupKey) {
+                rootWindow.openMovieByKey(groupKey);
+            }
+            onOpenShow: function(showTitle, startYear) {
+                rootWindow.openShowByTitle(showTitle, startYear);
+            }
+            onMoveFocusToTopNav: topNav.focusActiveTabButton()
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveStandard
+                }
+            }
+        }
+
+        MovieDetailsView {
+            id: movieDetailsView
+            readonly property bool shown: rootWindow.subPage === "movieDetails"
+            anchors.fill: parent
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            theme: theme
+            appController: ctxApp
+            movieGroupKey: rootWindow.selectedMovieKey
+            onBackRequested: {
+                rootWindow.subPage = "";
+                browseView.focusPrimary(true);
+            }
+            onOpenMovie: function(groupKey) {
+                rootWindow.selectedMovieKey = groupKey;
+                movieDetailsView.focusPrimary();
+            }
+            onSelectVersionRequested: function(title, year, versions) {
+                versionDialog.movieTitle = title;
+                versionDialog.movieYear = year;
+                versionDialog.versions = versions;
+                versionDialog.open = true;
+            }
+
+            transform: Translate {
+                x: movieDetailsView.shown ? 0 : 28
+                Behavior on x {
+                    NumberAnimation {
+                        duration: theme.animSlide
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: theme.curveEnter
+                    }
+                }
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveEnter
+                }
+            }
+        }
+
+        ShowDetailsView {
+            id: showDetailsView
+            readonly property bool shown: rootWindow.subPage === "showDetails"
+            anchors.fill: parent
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            theme: theme
+            appController: ctxApp
+            onBackRequested: {
+                rootWindow.subPage = "";
+                browseView.focusPrimary(true);
+            }
+
+            transform: Translate {
+                x: showDetailsView.shown ? 0 : 28
+                Behavior on x {
+                    NumberAnimation {
+                        duration: theme.animSlide
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: theme.curveEnter
+                    }
+                }
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveEnter
+                }
+            }
+        }
+
+        SettingsView {
+            id: settingsView
+            readonly property bool shown: rootWindow.subPage === "" && rootWindow.activeTab === "settings"
+            anchors.fill: parent
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            theme: theme
+            config: ctxConfig
+            authManager: ctxAuth
+            appController: ctxApp
+            mpvController: ctxMpv
+            themeManager: ctxThemeManager
+            pluginManager: ctxPluginManager
+            onMoveFocusToTopNav: topNav.focusActiveTabButton()
+
+            transform: Translate {
+                y: settingsView.shown ? 0 : 14
+                Behavior on y {
+                    NumberAnimation {
+                        duration: theme.animMedium
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: theme.curveEnter
+                    }
+                }
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveStandard
+                }
+            }
+        }
+
+        // Centered floating glass pill navigation
+        TopNavPill {
+            id: topNav
+            readonly property bool shown: rootWindow.subPage === ""
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            anchors.top: parent.top
+            anchors.topMargin: 12
+            anchors.horizontalCenter: parent.horizontalCenter
+            z: 50
+            theme: theme
+            activeTab: rootWindow.activeTab
+            refreshing: ctxApp.loadingLibrary
+            onTabSelected: function(tabId) {
+                rootWindow.switchTab(tabId);
+            }
+            onSearchTextEdited: function(text) {
+                ctxApp.moviesModel.searchQuery = text;
+                ctxApp.tvShowsModel.searchQuery = text;
+            }
+            onRefreshRequested: ctxApp.refreshLibrary(true)
+            onMoveFocusDownRequested: {
+                if (rootWindow.activeTab === "settings") settingsView.focusPrimary();
+                else browseView.focusPrimary(true);
+            }
+
+            transform: Translate {
+                y: topNav.shown ? 0 : -16
+                Behavior on y {
+                    NumberAnimation {
+                        duration: theme.animMedium
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: theme.curveEnter
+                    }
+                }
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animFast
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveStandard
+                }
+            }
+        }
+    }
+
+    // Sign-In screen (never flashes while startup session check is running)
+    AuthView {
+        id: authView
+        anchors.fill: parent
+        opacity: (!ctxAuth.authenticated && !ctxAuth.initializing) ? 1.0 : 0.0
+        visible: opacity > 0.01
+        theme: theme
+        authManager: ctxAuth
+        config: ctxConfig
+        onVisibleChanged: if (visible) forceActiveFocus()
+        Behavior on opacity {
+            NumberAnimation {
+                duration: theme.animMedium
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveStandard
+            }
+        }
+    }
+
+    // Startup Splash & Session Restore fade screen
+    SplashView {
+        id: splashView
+        active: ctxAuth.initializing
+        z: 95
+        theme: theme
+    }
+
+    // Embedded libmpv Player + Customizable QML OSD + Plugin Sidebars
+    PlayerView {
+        id: playerView
+        readonly property bool active: ctxPlayback.active
+        anchors.fill: parent
+        opacity: active ? 1.0 : 0.0
+        visible: opacity > 0.01
+        scale: active ? 1.0 : 0.985
+        z: 80
+        theme: theme
+        mpvController: ctxMpv
+        playbackCoordinator: ctxPlayback
+        appController: ctxApp
+        themeManager: ctxThemeManager
+        pluginManager: ctxPluginManager
+        rootWindow: rootWindow
+        onExitRequested: {
+            if (rootWindow.visibility === Window.FullScreen) {
+                rootWindow.showNormal();
+            }
+            ctxPlayback.stopPlayback();
+            if (rootWindow.subPage === "movieDetails") movieDetailsView.focusPrimary();
+            else if (rootWindow.subPage === "showDetails") showDetailsView.focusPrimary();
+            else browseView.focusPrimary(true);
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: theme.animMedium
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveEnter
+            }
+        }
+        Behavior on scale {
+            NumberAnimation {
+                duration: theme.animSlide
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveEnter
+            }
+        }
+    }
+
+    // Select Version modal
+    SelectVersionDialog {
+        id: versionDialog
+        theme: theme
+        onClosed: {
+            open = false;
+            if (rootWindow.subPage === "movieDetails") movieDetailsView.focusPrimary();
+        }
+        onVersionChosen: function(v) {
+            open = false;
+            ctxApp.playMovieVersion(
+                v.accountId, v.torrentId, v.fileId, movieTitle, movieYear);
+        }
+    }
+
+    // Subtle transient Interface Size HUD on Ctrl+Wheel / Ctrl +/-
+    Rectangle {
+        opacity: scaleHudTimer.running ? 1.0 : 0.0
+        visible: opacity > 0.01
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 28
+        implicitWidth: hudRow.implicitWidth + 24
+        implicitHeight: 34
+        radius: 17
+        color: "#E0141416"
+        border.color: theme.surfaceDialogBorder
+        border.width: 1
+        z: 190
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: theme.animFast
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveStandard
+            }
+        }
+
+        RowLayout {
+            id: hudRow
+            anchors.centerIn: parent
+            spacing: 8
+            MaterialIcon {
+                icon: "display_settings"
+                size: 16
+                color: theme.accent
+            }
+            Text {
+                text: "Interface Size: " + Math.round(theme.uiScale * 100) + "%"
+                textFormat: Text.PlainText
+                color: theme.textPrimary
+                font.family: theme.fontFamilyBody
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
+    // Top warning / notification toast banner
+    ToastBanner {
+        anchors.top: parent.top
+        anchors.topMargin: 64
+        anchors.left: parent.left
+        anchors.right: parent.right
+        z: 200
+        theme: theme
+        keyringWarningVisible: ctxAuth.ephemeralSessionWarning && !rootWindow.keyringWarningDismissed
+        keyringWarningText: ctxAuth.keyringWarningMessage
+        transientVisible: ctxApp.toastVisible
+        transientText: ctxApp.toastMessage
+        transientLevel: ctxApp.toastLevel
+        onDismissKeyringWarning: rootWindow.keyringWarningDismissed = true
+        onDismissTransient: ctxApp.dismissToast()
+    }
+}

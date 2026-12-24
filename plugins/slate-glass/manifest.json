@@ -1,0 +1,31 @@
+{
+  "id": "relay.builtin.slate-glass",
+  "name": "Slate Glass",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "type": "theme",
+  "author": "Relay Built-in",
+  "description": "Cool deep-slate surfaces with crisp ice-blue accents and frosted navigation.",
+  "theme": {
+    "tokens": {
+      "bgCanvas": "#060911",
+      "surfaceDialog": "#0E1422",
+      "surfaceMenu": "#111828",
+      "surfaceElevated": "#182135",
+      "surfaceActiveRow": "#24324E",
+      "surfaceBorder": "#2D3C5C",
+      "surfaceDialogBorder": "#324264",
+      "surfaceBorderStrong": "#5C79B5",
+      "navPillBg": "#B8CCE84D",
+      "navActivePill": "#09101E",
+      "navActiveText": "#FFFFFF",
+      "navInactiveText": "#0A101C",
+      "primaryCtaBg": "#E6F0FF",
+      "primaryCtaFg": "#060911",
+      "accent": "#7CC4FF",
+      "osdBg": "#CC0E1422",
+      "osdBorder": "#324264",
+      "osdAccent": "#7CC4FF"
+    }
+  }
+}
