@@ -199,7 +199,6 @@ private:
 
         if (target == QLatin1String("/thumbs/a.jpg") || target == QLatin1String("/thumbs/b.jpg")) {
             ++thumbCalls;
-            // Minimal valid JPEG header + bytes
             const QByteArray fakeJpg = QByteArray::fromHex("FFD8FFE000104A46494600010101004800480000FFD9");
             QByteArray resp;
             resp.append("HTTP/1.1 200 OK\r\n");
@@ -246,7 +245,6 @@ private slots:
         cfg.setServerUrl(server.baseUrl());
 
         auto memStore = std::make_shared<MemorySecretStore>();
-        // Empty store does not stay initializing
         AuthManager emptyAuth(&cfg, memStore);
         QVERIFY(!emptyAuth.isInitializing());
         emptyAuth.restoreSession();
@@ -299,7 +297,6 @@ private slots:
         QCOMPARE(persistentStore->readSecret(QStringLiteral("relay_bearer_token")).value(),
                  QStringLiteral("oauth:1:9999999:deadbeef"));
 
-        // ETag caching + 304 + disk cache persistence across RelayClient instances
         const QString apiCacheDir = dir.filePath(QStringLiteral("api-cache"));
         {
             RelayClient client(&cfg, &auth);
@@ -309,20 +306,19 @@ private slots:
             QSignalSpy moviesSpy(&client, &RelayClient::moviesFetched);
             client.fetchMovies();
             QTRY_COMPARE(moviesSpy.count(), 1);
-            QCOMPARE(moviesSpy.at(0).at(1).toBool(), false); // fresh 200
+            QCOMPARE(moviesSpy.at(0).at(1).toBool(), false);
 
             const QList<MovieItem> fetchedMovies = moviesSpy.at(0).at(0).value<QList<MovieItem>>();
             MovieListModel model;
             model.setItems(fetchedMovies);
-            QCOMPARE(model.rowCount(), 1); // 2 files grouped into 1 Interstellar entry
+            QCOMPARE(model.rowCount(), 1);
             QCOMPARE(model.versionsForGroup(0).size(), 2);
 
             client.fetchMovies();
             QTRY_COMPARE(moviesSpy.count(), 2);
-            QCOMPARE(moviesSpy.at(1).at(1).toBool(), true); // 304 Not Modified from cache!
+            QCOMPARE(moviesSpy.at(1).at(1).toBool(), true);
             QCOMPARE(server.moviesCalls, 2);
 
-            // 409 Conflict retry on /api/cdn-link
             QSignalSpy cdnSpy(&client, &RelayClient::cdnLinkReady);
             client.requestCdnLink(1, 100, 0);
             QTRY_COMPARE(cdnSpy.count(), 1);
@@ -330,7 +326,6 @@ private slots:
             QCOMPARE(cdnSpy.at(0).at(3).toString(), QStringLiteral("https://cdn.torbox.app/stream.mkv"));
         }
 
-        // Fresh AuthManager restoring session + RelayClient reading persisted disk cache MUST preserve cache
         Config restoredCfg(dir.filePath(QStringLiteral("config.json")));
         AuthManager restoredAuth(&restoredCfg, persistentStore);
         RelayClient restartedClient(&restoredCfg, &restoredAuth);
@@ -351,7 +346,6 @@ private slots:
         QCOMPARE(snapSpy.at(1).at(1).toBool(), true);
         QCOMPARE(server.moviesCalls, 3);
 
-        // Sequential hashed ThumbnailCache stores hashed .jpg under thumbnails dir and hits local cache after first pull
         const QString thumbDir = dir.filePath(QStringLiteral("thumbnails"));
         ThumbnailCache thumbs(thumbDir);
         QSignalSpy thumbSpy(&thumbs, &ThumbnailCache::thumbnailReady);
@@ -365,7 +359,7 @@ private slots:
         thumbs.requestThumbnail(reqA, urlA);
         thumbs.requestThumbnail(reqB, urlB);
         thumbs.requestThumbnail(reqC, urlC);
-        thumbs.cancelRequest(reqC); // canceled before start
+        thumbs.cancelRequest(reqC);
 
         QTRY_COMPARE(thumbSpy.count(), 2);
         QCOMPARE(server.thumbCalls, 2);
@@ -375,7 +369,6 @@ private slots:
         QVERIFY(localA.startsWith(thumbDir));
         QCOMPARE(thumbs.cachedFilePath(urlC), QString());
 
-        // Second request uses local file directly with 0 network requests
         const quint64 reqA2 = thumbs.nextRequestId();
         thumbs.requestThumbnail(reqA2, urlA);
         QCOMPARE(thumbSpy.count(), 3);

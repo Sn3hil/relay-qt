@@ -208,7 +208,6 @@ void ThumbnailCache::processNext() {
 bool ThumbnailCache::looksLikeImage(const QByteArray &contentType, const QByteArray &data) {
     if (data.size() < 12) return false;
     if (contentType.startsWith("image/")) return true;
-    // Magic header fallbacks
     if (data.startsWith("\xFF\xD8\xFF")) return true;                     // JPEG
     if (data.startsWith("\x89PNG\r\n\x1a\n")) return true;                // PNG
     if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") return true; // WEBP

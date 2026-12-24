@@ -6,22 +6,55 @@
 #include <QJsonDocument>
 
 namespace relay::plugins {
+namespace {
+
+QString canonicalizePath(const QString &absPath) {
+    QString current = QDir::cleanPath(absPath);
+    QStringList missingParts;
+    while (!current.isEmpty()) {
+        const QFileInfo info(current);
+        if (info.exists()) {
+            QString resolved = info.canonicalFilePath();
+            if (resolved.isEmpty()) {
+                resolved = current;
+            }
+            for (int i = missingParts.size() - 1; i >= 0; --i) {
+                resolved = QDir(resolved).filePath(missingParts.at(i));
+            }
+            return QDir::cleanPath(resolved);
+        }
+        if (info.isSymLink()) {
+            // Broken symlink: avoid resolving or writing through a dangling link.
+            return {};
+        }
+        const QString parent = QDir::cleanPath(info.path());
+        const QString leaf = info.fileName();
+        if (parent == current || leaf.isEmpty()) {
+            break;
+        }
+        missingParts.append(leaf);
+        current = parent;
+    }
+    return QDir::cleanPath(absPath);
+}
+
+} // namespace
 
 QString resolveContainedPath(const QString &rootDir, const QString &relativePath) {
     if (rootDir.isEmpty() || relativePath.isEmpty()) return {};
     if (QFileInfo(relativePath).isAbsolute()) return {};
 
     const QDir root(rootDir);
-    const QString canonicalRoot = QFileInfo(root.absolutePath()).canonicalFilePath();
-    const QString base = canonicalRoot.isEmpty() ? QDir::cleanPath(root.absolutePath()) : canonicalRoot;
+    const QString base = canonicalizePath(root.absolutePath());
+    if (base.isEmpty()) return {};
 
     const QString joined = QDir::cleanPath(root.filePath(relativePath));
-    const QFileInfo targetInfo(joined);
-    const QString targetPath =
-        targetInfo.exists() ? targetInfo.canonicalFilePath() : joined;
+    const QString targetPath = canonicalizePath(joined);
+    if (targetPath.isEmpty()) return {};
 
     if (targetPath == base) return targetPath;
-    if (targetPath.startsWith(base + QLatin1Char('/'))) {
+    const QString prefix = base.endsWith(QLatin1Char('/')) ? base : (base + QLatin1Char('/'));
+    if (targetPath.startsWith(prefix)) {
         return targetPath;
     }
     return {};

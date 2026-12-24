@@ -76,7 +76,6 @@ Item {
                 font.bold: true
             }
 
-            // 1. Account & Connection
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: accCol.implicitHeight + 40
@@ -163,7 +162,6 @@ Item {
                         }
                     }
 
-                    // Editable Server URL & optional API Key switcher
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
@@ -301,7 +299,6 @@ Item {
                 }
             }
 
-            // 2. libmpv Configuration
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: mpvCol.implicitHeight + 40
@@ -325,7 +322,6 @@ Item {
                         font.bold: true
                     }
 
-                    // Mode selector (Built-in / ~/.config/mpv / Custom File)
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
@@ -375,7 +371,6 @@ Item {
                         }
                     }
 
-                    // Custom file picker row
                     RowLayout {
                         visible: config.mpvConfigMode === 2
                         Layout.fillWidth: true
@@ -437,7 +432,6 @@ Item {
                         }
                     }
 
-                    // Hardware Decoding & Languages
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 12
@@ -567,7 +561,6 @@ Item {
                         }
                     }
 
-                    // Default volume & mute
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 16
@@ -634,7 +627,6 @@ Item {
                         }
                     }
 
-                    // Extra mpv options (key=value per line)
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
@@ -707,7 +699,6 @@ Item {
                         }
                     }
 
-                    // Loaded external mpv files
                     ColumnLayout {
                         visible: Boolean(mpvController) && mpvController.loadedConfigFiles.length > 0
                         Layout.fillWidth: true
@@ -737,7 +728,6 @@ Item {
                         }
                     }
 
-                    // Warnings from MpvConfigResolver
                     ColumnLayout {
                         visible: Boolean(mpvController) && mpvController.configWarnings.length > 0
                         Layout.fillWidth: true
@@ -767,7 +757,6 @@ Item {
                         }
                     }
 
-                    // Live Effective mpv Config Inspector
                     Rectangle {
                         id: inspectEffBtn
                         visible: Boolean(mpvController)
@@ -845,7 +834,6 @@ Item {
                 }
             }
 
-            // 3. Interface Size (with Ctrl+Wheel / Ctrl +/- shortcuts info)
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: scaleCol.implicitHeight + 40
@@ -1060,7 +1048,6 @@ Item {
                 }
             }
 
-            // 4. Themes Section (built-in + theme plugins)
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: themesCol.implicitHeight + 40
@@ -1177,7 +1164,6 @@ Item {
                 }
             }
 
-            // 5. Plugins & Per-Plugin Settings
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: pluginsCol.implicitHeight + 40
@@ -1277,7 +1263,6 @@ Item {
                         }
                     }
 
-                    // Discovery warnings if any plugin manifest failed validation
                     Repeater {
                         model: pluginManager ? pluginManager.discoveryWarnings : []
                         delegate: RowLayout {
@@ -1308,7 +1293,6 @@ Item {
                         font.pixelSize: theme.sp(13)
                     }
 
-                    // Plugin cards
                     Repeater {
                         model: pluginManager ? pluginManager.plugins : []
                         delegate: Rectangle {
@@ -1375,7 +1359,6 @@ Item {
                                         }
                                     }
 
-                                    // Configure button
                                     Rectangle {
                                         id: cfgBtn
                                         visible: modelData.hasSettings
@@ -1408,7 +1391,6 @@ Item {
                                         }
                                     }
 
-                                    // Enable/Disable switch
                                     Rectangle {
                                         id: toggleBtn
                                         width: 44
@@ -1439,7 +1421,6 @@ Item {
                                     }
                                 }
 
-                                // Expanded Per-Plugin Settings
                                 Rectangle {
                                     visible: expanded
                                     Layout.fillWidth: true

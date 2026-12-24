@@ -23,15 +23,13 @@ if(RELAY_BUILD_APP)
   endif()
 endif()
 
-# Optional libmpv lookup (required starting Phase 2 for embedded video playback)
+# Optional libmpv lookup for embedded video playback
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
   pkg_check_modules(MPV QUIET IMPORTED_TARGET mpv)
 endif()
 
-# ---------------------------------------------------------------------------
 # Pure GUI-free Core Library (Qt6::Core + Qt6::Network ONLY)
-# ---------------------------------------------------------------------------
 add_library(relay_core STATIC
   src/core/Log.h
   src/core/Log.cpp
@@ -57,9 +55,7 @@ add_library(relay_core STATIC
 target_include_directories(relay_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(relay_core PUBLIC Qt6::Core Qt6::Network)
 
-# ---------------------------------------------------------------------------
 # Single-Instance Local IPC (Qt6::Core + Qt6::Network ONLY)
-# ---------------------------------------------------------------------------
 add_library(relay_ipc STATIC
   src/ipc/SingleInstance.h
   src/ipc/SingleInstance.cpp
@@ -67,9 +63,7 @@ add_library(relay_ipc STATIC
 target_include_directories(relay_ipc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(relay_ipc PUBLIC Qt6::Core Qt6::Network relay_core)
 
-# ---------------------------------------------------------------------------
 # Platform Integration Seam (Keychain / Secret Service / Idle Inhibition)
-# ---------------------------------------------------------------------------
 set(PLATFORM_SOURCES src/platform/FallbackPlatform.cpp)
 set(PLATFORM_LIBS)
 
@@ -85,9 +79,6 @@ elseif(UNIX)
   endif()
 endif()
 
-# ---------------------------------------------------------------------------
-# Main Executable (built when Qt6 Gui/Quick are available)
-# ---------------------------------------------------------------------------
 if(RELAY_BUILD_APP AND Qt6Gui_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOUND)
   add_library(relay_platform STATIC
     src/platform/PlatformIntegration.h
@@ -172,12 +163,15 @@ if(RELAY_BUILD_APP AND Qt6Gui_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOU
     target_compile_definitions(relay-qt PRIVATE RELAY_HAS_LIBMPV=1)
   endif()
 
-  set_target_properties(relay-qt PROPERTIES
-    MACOSX_BUNDLE $<BOOL:${APPLE}>
-    MACOSX_BUNDLE_BUNDLE_NAME "Relay"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "dev.relay.client"
-    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in"
-  )
+  if(APPLE)
+    set_target_properties(relay-qt PROPERTIES
+      MACOSX_BUNDLE TRUE
+      OUTPUT_NAME "Relay"
+      MACOSX_BUNDLE_BUNDLE_NAME "Relay"
+      MACOSX_BUNDLE_GUI_IDENTIFIER "dev.relay.client"
+      MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in"
+    )
+  endif()
 
   include(GNUInstallDirs)
   install(TARGETS relay-qt
@@ -194,7 +188,47 @@ if(RELAY_BUILD_APP AND Qt6Gui_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOU
             DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
             RENAME dev.relay.client.svg)
   endif()
-  if(APPLE OR WIN32)
+  if(APPLE)
+    if(COMMAND qt_generate_deploy_script)
+      if(POLICY QTP0008)
+        qt_policy(SET QTP0008 NEW)
+      endif()
+      qt_generate_deploy_script(
+        TARGET relay-qt
+        OUTPUT_SCRIPT deploy_script
+        CONTENT "
+qt_deploy_runtime_dependencies(
+    EXECUTABLE \"$<TARGET_FILE_NAME:relay-qt>.app\"
+    NO_OVERWRITE
+    DEPLOY_TOOL_OPTIONS
+        \"-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/src/qml\"
+        \"-no-codesign\"
+)
+"
+      )
+    else()
+      qt_generate_deploy_app_script(
+        TARGET relay-qt
+        OUTPUT_SCRIPT deploy_script
+        NO_UNSUPPORTED_PLATFORM_ERROR
+        DEPLOY_TOOL_OPTIONS
+          "-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/src/qml"
+          "-no-codesign"
+      )
+    endif()
+    install(SCRIPT ${deploy_script})
+    # macdeployqt's per-binary codesign + -always-overwrite adds ~7 minutes across
+    # 130+ Qt/libmpv binaries; use NO_OVERWRITE and a single ad-hoc bundle sign.
+    install(CODE "
+      execute_process(
+        COMMAND codesign --force --deep --sign - \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Relay.app\"
+        RESULT_VARIABLE _relay_codesign_rc
+      )
+      if(NOT _relay_codesign_rc EQUAL 0)
+        message(FATAL_ERROR \"codesign failed with exit code \${_relay_codesign_rc}\")
+      endif()
+    ")
+  elseif(WIN32)
     qt_generate_deploy_app_script(
       TARGET relay-qt
       OUTPUT_SCRIPT deploy_script
@@ -206,9 +240,7 @@ else()
   message(STATUS "Qt6 Quick/QuickControls2 not found or RELAY_BUILD_APP=OFF; skipping relay-qt GUI target (core + tests still enabled)")
 endif()
 
-# ---------------------------------------------------------------------------
 # Headless Unit Tests (QT_QPA_PLATFORM=offscreen)
-# ---------------------------------------------------------------------------
 if(RELAY_BUILD_TESTS)
   enable_testing()
 

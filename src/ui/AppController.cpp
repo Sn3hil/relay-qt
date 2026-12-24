@@ -517,7 +517,6 @@ void AppController::rebuildRandomCatalog() {
     shuffleList(showHeroPool);
     heroShows_ = pickFiveSlides(showHeroPool);
 
-    // Home hero blends shuffled movies and shows cleanly
     QVariantList combined = heroMovies_ + heroShows_;
     shuffleList(combined);
     heroHome_ = pickFiveSlides(combined);

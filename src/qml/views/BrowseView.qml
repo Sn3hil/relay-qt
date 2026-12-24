@@ -112,7 +112,6 @@ Item {
         onTriggered: root.heroIndex = (root.heroIndex + 1) % root.featuredSlides.length
     }
 
-    // Shared Hero Carousel component (reused by Home, Movies, and Shows headers)
     Component {
         id: heroSlideComponent
 
@@ -126,7 +125,6 @@ Item {
                 heroPlayBtn.forceActiveFocus();
             }
 
-            // Trigger smooth Apple slide + fade pulse on slide switch
             property real textOpacity: 1.0
             property real textOffsetY: 0.0
             onActiveSlideChanged: slideAnim.restart()
@@ -363,9 +361,6 @@ Item {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 1. Home Mode (Random Hero + Continue Watching + Random Movies + Random Shows)
-    // -----------------------------------------------------------------------
     Flickable {
         id: homeScrollView
         readonly property bool shown: root.mode === "home"
@@ -403,7 +398,6 @@ Item {
                 Layout.preferredHeight: 68
             }
 
-            // Continue Watching Row
             ColumnLayout {
                 visible: appController.continueWatchingModel.count > 0
                 Layout.fillWidth: true
@@ -525,7 +519,6 @@ Item {
                 }
             }
 
-            // Home Movies Row (Shuffled)
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: root.hPad
@@ -638,7 +631,6 @@ Item {
                 }
             }
 
-            // Home Shows Row (Shuffled)
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: root.hPad
@@ -752,9 +744,6 @@ Item {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 2. Virtualized Movies Grid (exact edge-to-edge alignment + keyboard nav)
-    // -----------------------------------------------------------------------
     GridView {
         id: moviesGrid
         readonly property bool shown: root.mode === "movies"
@@ -914,9 +903,6 @@ Item {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 3. Virtualized Shows Grid (exact edge-to-edge alignment + keyboard nav)
-    // -----------------------------------------------------------------------
     GridView {
         id: showsGrid
         readonly property bool shown: root.mode === "shows"

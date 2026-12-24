@@ -61,7 +61,6 @@ Item {
         if (!osdVisible) activePopup = "";
     }
 
-    // Center minimal loading/buffering indicator (smooth Apple scale + fade)
     Rectangle {
         id: loadingPill
         readonly property bool shown: root.loadingStream || (Boolean(player) && player.buffering)
@@ -113,7 +112,6 @@ Item {
         }
     }
 
-    // Minimal Borderless Top Gradient Header (slides subtly from top)
     Item {
         id: topBar
         anchors.top: parent.top
@@ -159,7 +157,6 @@ Item {
             anchors.rightMargin: 20
             spacing: 10
 
-            // Borderless Back button
             Rectangle {
                 implicitWidth: 36
                 implicitHeight: 36
@@ -218,7 +215,6 @@ Item {
                 }
             }
 
-            // Borderless Fullscreen Material button
             Rectangle {
                 implicitWidth: 34
                 implicitHeight: 34
@@ -253,7 +249,6 @@ Item {
                 }
             }
 
-            // Top-right Material Burger Menu button (hosts plugin sidebars such as Syncplay)
             Rectangle {
                 implicitWidth: 34
                 implicitHeight: 34
@@ -290,7 +285,6 @@ Item {
         }
     }
 
-    // Top-right Burger Dropdown Menu (Plugin Panels / Syncplay)
     Rectangle {
         id: burgerMenu
         readonly property bool shown: root.osdVisible && root.activePopup === "menu"
@@ -393,7 +387,6 @@ Item {
         }
     }
 
-    // Track / Speed Popover Menu
     Rectangle {
         id: trackPopover
         readonly property bool shown: root.osdVisible && (root.activePopup === "audio" || root.activePopup === "sub" || root.activePopup === "speed")
@@ -597,7 +590,6 @@ Item {
         }
     }
 
-    // Floating Next Episode Pill
     Rectangle {
         opacity: root.nextEpisodeReady ? 1.0 : 0.0
         visible: opacity > 0.01
@@ -647,7 +639,6 @@ Item {
         }
     }
 
-    // Minimal Borderless Bottom Gradient Dock (slides subtly from bottom)
     Item {
         id: bottomDock
         anchors.left: parent.left
@@ -695,7 +686,6 @@ Item {
             anchors.bottomMargin: 18
             spacing: 10
 
-            // Clean Continuous Progress Bar + Dot with Faint Glow
             Item {
                 id: seekArea
                 Layout.fillWidth: true
@@ -733,7 +723,6 @@ Item {
                     }
                 }
 
-                // Faint soft glow behind the dot
                 Item {
                     anchors.verticalCenter: seekTrack.verticalCenter
                     x: Math.max(0, Math.min(seekArea.width, seekArea.dotCenterX)) - width / 2
@@ -774,7 +763,6 @@ Item {
                     }
                 }
 
-                // Hover timestamp (+ chapter name) tooltip
                 Rectangle {
                     visible: seekMouse.containsMouse && seekArea.durationSec > 0
                     anchors.bottom: seekTrack.top
@@ -831,13 +819,11 @@ Item {
                 }
             }
 
-            // Borderless Material Controls Row
             RowLayout {
                 Layout.fillWidth: true
                 spacing: root.compactLayout ? 2 : 8
                 clip: true
 
-                // Play / Pause Material button
                 Rectangle {
                     implicitWidth: 34
                     implicitHeight: 34
@@ -872,7 +858,6 @@ Item {
                     }
                 }
 
-                // replay_10 / forward_10 Material buttons
                 Repeater {
                     model: [
                         { icon: "replay_10", delta: -10 },
@@ -914,7 +899,6 @@ Item {
                     }
                 }
 
-                // Material Volume Mute toggle
                 Rectangle {
                     implicitWidth: 32
                     implicitHeight: 32
@@ -949,7 +933,6 @@ Item {
                     }
                 }
 
-                // Inline volume slider (collapses on narrow tiled windows)
                 Item {
                     visible: !root.compactLayout
                     implicitWidth: 72
@@ -985,7 +968,6 @@ Item {
                     }
                 }
 
-                // Elapsed / Total timestamp
                 Text {
                     text: (player && appController)
                           ? appController.formatDuration(root.scrubbing ? root.scrubRatio * player.duration : player.position) +
@@ -1001,7 +983,6 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
-                // Aspect Ratio Material cycle button
                 Rectangle {
                     id: arBtn
                     readonly property string arLabel: player ? player.aspectRatioLabel : "Auto"
@@ -1043,7 +1024,6 @@ Item {
                     }
                 }
 
-                // Speed, Audio, Subtitles Material buttons
                 Repeater {
                     model: [
                         { id: "speed", icon: "speed", label: player ? (player.speed.toFixed(2).replace(/\.00$/, "") + "x") : "1x" },

@@ -108,7 +108,6 @@ void PluginManager::reloadPlugins() {
     scanDirectory(builtInPluginsDir_, true, byId);
     scanDirectory(userPluginsDir_, false, byId);
 
-    // Clear old bridges safely
     for (PluginBridge *b : std::as_const(bridges_)) {
         b->deleteLater();
     }

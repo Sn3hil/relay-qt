@@ -75,7 +75,6 @@ ApplicationWindow {
         repeat: false
     }
 
-    // Global Keyboard Navigation & Instant Type-to-Search (Alt+1..4, Ctrl+F, Escape, Alt+Left)
     Item {
         id: globalKeyScope
         anchors.fill: parent
@@ -130,7 +129,6 @@ ApplicationWindow {
         }
     }
 
-    // Headless background plugin entries (entryQml)
     Repeater {
         model: ctxPluginManager ? ctxPluginManager.activeEntryPlugins : []
         delegate: Loader {
@@ -143,7 +141,6 @@ ApplicationWindow {
         }
     }
 
-    // Authenticated library & settings stack with smooth Apple HIG slide + fade transitions
     Item {
         id: mainWorkspace
         anchors.fill: parent
@@ -185,7 +182,6 @@ ApplicationWindow {
                 }
             }
 
-            // Type-to-search automatically on Movies / TV Shows sections
             if (rootWindow.subPage === "" &&
                 (rootWindow.activeTab === "movies" || rootWindow.activeTab === "shows") &&
                 !rootWindow.isEditableItem(rootWindow.activeFocusItem)) {
@@ -349,7 +345,6 @@ ApplicationWindow {
             }
         }
 
-        // Centered floating glass pill navigation
         TopNavPill {
             id: topNav
             readonly property bool shown: rootWindow.subPage === ""
@@ -414,7 +409,6 @@ ApplicationWindow {
         }
     }
 
-    // Startup Splash & Session Restore fade screen
     SplashView {
         id: splashView
         active: ctxAuth.initializing
@@ -422,7 +416,6 @@ ApplicationWindow {
         theme: theme
     }
 
-    // Embedded libmpv Player + Customizable QML OSD + Plugin Sidebars
     PlayerView {
         id: playerView
         readonly property bool active: ctxPlayback.active
@@ -464,7 +457,6 @@ ApplicationWindow {
         }
     }
 
-    // Select Version modal
     SelectVersionDialog {
         id: versionDialog
         theme: theme
@@ -479,7 +471,6 @@ ApplicationWindow {
         }
     }
 
-    // Subtle transient Interface Size HUD on Ctrl+Wheel / Ctrl +/-
     Rectangle {
         opacity: scaleHudTimer.running ? 1.0 : 0.0
         visible: opacity > 0.01
@@ -522,7 +513,6 @@ ApplicationWindow {
         }
     }
 
-    // Top warning / notification toast banner
     ToastBanner {
         anchors.top: parent.top
         anchors.topMargin: 64

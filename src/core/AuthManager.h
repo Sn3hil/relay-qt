@@ -98,7 +98,6 @@ private:
     bool initializing_ = false;
     bool busy_ = false;
 
-    // Active OAuth PKCE transaction state
     std::unique_ptr<QTcpServer> callbackServer_;
     QString pkceVerifier_;
     QString oauthState_;

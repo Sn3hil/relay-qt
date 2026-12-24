@@ -18,7 +18,6 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
         }
     });
 
-    // RelayClient wiring
     connect(client_, &RelayClient::cdnLinkReady, this,
             [this](int accountId, int torrentId, int fileId, const QString &url) {
                 if (state_.phase != PlaybackPhase::ResolvingLink ||
@@ -89,7 +88,6 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
                 }
             });
 
-    // PlayerBackend wiring
     connect(backend_, &PlayerBackend::mediaLoaded, this, [this]() {
         if (state_.phase == PlaybackPhase::LoadingMedia) {
             setPhase(backend_->isPaused() ? PlaybackPhase::Paused : PlaybackPhase::Playing);

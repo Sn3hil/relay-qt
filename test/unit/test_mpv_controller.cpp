@@ -36,7 +36,6 @@ private slots:
         QVERIFY(!controller.effectiveConfigOptions().isEmpty());
         QVERIFY(controller.configWarnings().size() >= 2);
 
-        // Initial property observation reflects Config UI override (64) over mpv.conf (75)
         QTRY_COMPARE(controller.volume(), 64.0);
 
         controller.setVolume(42.0);
@@ -48,14 +47,12 @@ private slots:
         controller.setSpeed(1.5);
         QTRY_COMPARE(controller.speed(), 1.5);
 
-        // Aspect ratio cycling
         QCOMPARE(controller.aspectRatioLabel(), QStringLiteral("Auto"));
         controller.cycleAspectRatio();
         QCOMPARE(controller.aspectRatioLabel(), QStringLiteral("16:9"));
         controller.cycleAspectRatio();
         QCOMPARE(controller.aspectRatioLabel(), QStringLiteral("21:9"));
 
-        // Runtime config reload reflects updated settings
         cfg.setMpvVolume(88);
         QTRY_COMPARE(controller.volume(), 88.0);
     }
@@ -111,12 +108,10 @@ private slots:
         QVERIFY(controller.loadedConfigFiles().contains(mpvDir + QStringLiteral("/input.conf")));
         QVERIFY(controller.loadedConfigFiles().contains(mpvDir + QStringLiteral("/scripts/test_plugin.lua")));
 
-        // Explicit input.conf binding executes when forwarded
         QVERIFY(controller.hasExplicitInputBinding(Qt::Key_T, Qt::ControlModifier));
         QVERIFY(controller.handleKeyInput(Qt::Key_T, Qt::ControlModifier));
         QTRY_COMPARE(controller.speed(), 1.75);
 
-        // Lua script key binding executes via keypress forwarding
         QVERIFY(controller.handleKeyInput(Qt::Key_Y, Qt::ControlModifier));
         QTRY_COMPARE(controller.speed(), 0.5);
 

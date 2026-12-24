@@ -39,7 +39,6 @@ Item {
             color: theme.surfaceElevated
         }
 
-        // Title + year fallback shown while thumbnail downloads or when poster is unavailable
         Column {
             anchors.centerIn: parent
             width: parent.width - 24
@@ -73,7 +72,6 @@ Item {
             }
         }
 
-        // Pre-clipped antialiased rounded thumbnail with smooth Apple fade-in
         Image {
             id: posterImage
             anchors.fill: parent
@@ -92,7 +90,6 @@ Item {
             }
         }
 
-        // Version / Up Next badge
         Rectangle {
             visible: root.badgeText.length > 0
             anchors.top: parent.top
@@ -117,7 +114,6 @@ Item {
             }
         }
 
-        // Bottom gradient scrim + hover/focus title + watch progress
         Rectangle {
             opacity: (root.showProgress || root.isHighlighted) ? 1.0 : 0.0
             visible: opacity > 0.01
@@ -177,7 +173,6 @@ Item {
             }
         }
 
-        // Outer border + crisp keyboard focus ring
         Rectangle {
             anchors.fill: parent
             radius: theme.radiusPoster

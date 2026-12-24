@@ -99,7 +99,6 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // Main Video + OSD Canvas
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -110,7 +109,6 @@ Item {
                 controller: root.mpvController
             }
 
-            // Hover & click surface over video (underneath OSD controls)
             MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
@@ -166,7 +164,6 @@ Item {
                 }
             }
 
-            // Plugin OSD overlays (ui.osdOverlay)
             Repeater {
                 model: root.pluginManager ? root.pluginManager.activeOsdOverlays : []
                 delegate: Loader {
@@ -182,7 +179,6 @@ Item {
             }
         }
 
-        // Collapsible Plugin Sidebar Drawer (Apple spring-like slide + fade)
         Item {
             id: sidebarContainer
             readonly property bool shown: root.activeSidebarId.length > 0

@@ -38,8 +38,17 @@ public:
                 return std::nullopt;
             }
 
-            NSData *data = (__bridge_transfer NSData *)result;
-            return QString::fromUtf8(static_cast<const char *>(data.bytes), static_cast<int>(data.length));
+            if (CFGetTypeID(result) != CFDataGetTypeID()) {
+                if (errorOut) *errorOut = QStringLiteral("Keychain read error: unexpected item type");
+                CFRelease(result);
+                return std::nullopt;
+            }
+            auto *cfData = static_cast<CFDataRef>(result);
+            QString secret = QString::fromUtf8(
+                reinterpret_cast<const char *>(CFDataGetBytePtr(cfData)),
+                static_cast<int>(CFDataGetLength(cfData)));
+            CFRelease(result);
+            return secret;
         }
     }
 

@@ -226,21 +226,18 @@ private slots:
         backend.simulateDuration(1400.0);
         backend.simulateTime(450.0);
 
-        // Periodic timer or pause triggers /api/progress
         backend.pause();
         QTRY_VERIFY(server.reportedProgress.size() >= 1);
         QVERIFY(!coordinator.isIdleInhibitRequested());
         backend.play();
         QVERIFY(coordinator.isIdleInhibitRequested());
 
-        // Entering last 40s prefetches /api/next-episode
         QSignalSpy nextSpy(&coordinator, &PlaybackCoordinator::nextEpisodeChanged);
         backend.simulateTime(1365.0);
         QTRY_VERIFY(coordinator.hasNextEpisode());
         QCOMPARE(server.nextEpisodeRequests, 1);
         QCOMPARE(coordinator.nextEpisodeLabel(), QStringLiteral("S01E02 · 46 Long"));
 
-        // EOF completes episode 1 and automatically starts episode 2
         backend.simulateEof();
         QTRY_COMPARE(backend.loadedUrls.size(), 2);
         QCOMPARE(backend.loadedUrls.at(1), QStringLiteral("https://cdn.torbox.app/ep2.mkv"));
@@ -249,7 +246,6 @@ private slots:
         QTRY_VERIFY(!server.reportedProgress.isEmpty() && server.reportedProgress.last().completed);
         QCOMPARE(server.reportedProgress.last().fileId, 0);
 
-        // User clicking Back inside player must emit stateChanged and transition active -> false
         QSignalSpy stateSpy(&coordinator, &PlaybackCoordinator::stateChanged);
         backend.simulateTime(42.0);
         coordinator.stopPlayback();

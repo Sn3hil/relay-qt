@@ -19,7 +19,7 @@ public:
             QDir().mkpath(cacheDir);
             auto *diskCache = new QNetworkDiskCache(this);
             diskCache->setCacheDirectory(cacheDir);
-            diskCache->setMaximumCacheSize(512LL * 1024LL * 1024LL); // 512 MiB
+            diskCache->setMaximumCacheSize(512LL * 1024LL * 1024LL);
             setCache(diskCache);
         }
     }

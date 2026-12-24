@@ -68,7 +68,6 @@ Item {
             width: scroller.width
             spacing: 24
 
-            // Hero section (Series Overview <-> Selected Episode)
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(430, Math.min(550, theme.sp(520)))
@@ -109,7 +108,6 @@ Item {
                     }
                 }
 
-                // Top-left Back pill
                 Rectangle {
                     id: backPill
                     anchors.top: parent.top
@@ -178,7 +176,6 @@ Item {
                     }
                 }
 
-                // Hero Prev Episode arrow button
                 Rectangle {
                     visible: root.activeEpisode !== null && root.selectedEpisodeIndex > 0
                     anchors.left: parent.left
@@ -208,7 +205,6 @@ Item {
                     }
                 }
 
-                // Hero content row
                 RowLayout {
                     id: showHeroRow
                     anchors.centerIn: parent
@@ -333,7 +329,6 @@ Item {
                             font.weight: Font.DemiBold
                         }
 
-                        // Play Episode CTA only
                         RowLayout {
                             visible: root.activeEpisode !== null
                             spacing: 14
@@ -416,7 +411,6 @@ Item {
                     }
                 }
 
-                // Right-edge Next Episode arrow button
                 Rectangle {
                     visible: root.activeEpisode !== null &&
                              root.selectedEpisodeIndex + 1 < appController.episodesModel.count
@@ -448,14 +442,12 @@ Item {
                 }
             }
 
-            // Seasons dropdown + Episode Carousel (scrollable with wheel, arrows, and keys)
             Item {
                 Layout.fillWidth: true
                 Layout.leftMargin: root.width < 680 ? 20 : theme.sp(59)
                 Layout.rightMargin: root.width < 680 ? 20 : theme.sp(59)
                 Layout.preferredHeight: Math.round(166 * theme.uiScale) + 104
 
-                // Episode Carousel container
                 Item {
                     id: epRowContainer
                     anchors.left: parent.left
@@ -564,7 +556,6 @@ Item {
                                 }
                             }
 
-                            // Center Material play icon
                             Rectangle {
                                 anchors.centerIn: parent
                                 width: 40
@@ -663,7 +654,6 @@ Item {
                     }
                 }
 
-                // Custom Season Selector Dropdown
                 Item {
                     anchors.top: parent.top
                     anchors.left: parent.left

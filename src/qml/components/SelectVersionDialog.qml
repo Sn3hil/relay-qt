@@ -66,7 +66,6 @@ Item {
         }
     }
 
-    // Modal scrim
     Rectangle {
         anchors.fill: parent
         color: theme.modalScrim
@@ -77,7 +76,6 @@ Item {
         }
     }
 
-    // Centered Select Version dialog (Apple spring-like slide + scale)
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - 48, theme.sp(624))
@@ -115,7 +113,6 @@ Item {
             anchors.margins: 28
             spacing: 24
 
-            // Header
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
@@ -178,7 +175,6 @@ Item {
                 }
             }
 
-            // Versions list (click or Enter to play)
             Flickable {
                 id: versionFlick
                 Layout.fillWidth: true

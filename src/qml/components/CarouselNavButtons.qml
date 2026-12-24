@@ -98,7 +98,6 @@ Item {
         }
     }
 
-    // Left Arrow Button
     Rectangle {
         id: leftArrowBtn
         anchors.left: parent.left
@@ -148,7 +147,6 @@ Item {
         }
     }
 
-    // Right Arrow Button
     Rectangle {
         id: rightArrowBtn
         anchors.right: parent.right
