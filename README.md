@@ -36,25 +36,40 @@ nix build
 
 ### macOS (Homebrew / Qt 6)
 
-Install dependencies via Homebrew:
+Install dependencies:
 
 ```bash
 brew install cmake ninja pkgconf qt@6 mpv
 ```
 
-Homebrew installs `libarchive` as keg-only, and `mpv`'s `pkg-config` metadata depends on it, so pass both `qt@6` and `libarchive` in `CMAKE_PREFIX_PATH` when configuring:
+Configure once (pass both `qt@6` and keg-only `libarchive` since `mpv`'s `pkg-config` metadata depends on it):
 
 ```bash
 cmake -S . -B build -G Ninja \
   -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6);$(brew --prefix libarchive)" \
   -DRELAY_BUILD_TESTS=ON
+```
+
+Build and run locally (all you need on your own Mac; links directly against your Homebrew Qt and `libmpv`):
+
+```bash
 cmake --build build
+open ./build/Relay.app
+```
+
+Run tests (optional):
+
+```bash
 ctest --test-dir build --output-on-failure
 ```
 
-Launch directly from the build tree for fast iteration (`open ./build/Relay.app`), or package a standalone ad-hoc signed bundle in `./dist/Relay.app` (takes ~45 seconds for `macdeployqt` and `codesign`):
+To skip building tests altogether, configure with `-DRELAY_BUILD_TESTS=OFF`.
+
+Package a standalone bundle (only needed to share `Relay.app` with Macs that do not have Homebrew, Qt, or `libmpv` installed):
 
 ```bash
 cmake --install build --prefix ./dist
 open ./dist/Relay.app
 ```
+
+This runs `macdeployqt` to copy Qt, `libmpv`, and transitive `.dylib`s into `dist/Relay.app` and then ad-hoc signs it. On Homebrew Qt, `macdeployqt` prints non-fatal `Cannot resolve rpath "@rpath/QtStateMachine..."` errors and stays silent while copying and patching files — wait for it to finish rather than cancelling. If you do interrupt it, remove `dist/Relay.app` before retrying.
