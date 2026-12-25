@@ -8,8 +8,10 @@
 #include "core/ThumbnailCache.h"
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 
 namespace relay::ui {
@@ -28,7 +30,6 @@ class AppController final : public QObject {
     Q_PROPERTY(QVariantList homeShows READ homeShows NOTIFY homeAndHeroChanged)
 
     Q_PROPERTY(bool loadingLibrary READ isLoadingLibrary NOTIFY loadingLibraryChanged)
-    Q_PROPERTY(bool loadingShowDetails READ isLoadingShowDetails NOTIFY selectedShowChanged)
 
     Q_PROPERTY(QString selectedShowTitle READ selectedShowTitle NOTIFY selectedShowChanged)
     Q_PROPERTY(QString selectedShowPosterUrl READ selectedShowPosterUrl NOTIFY selectedShowChanged)
@@ -55,8 +56,7 @@ public:
     relay::core::TvEpisodeListModel *episodesModel() { return &episodesModel_; }
     relay::core::ThumbnailCache *thumbnailCache() const { return thumbnailCache_; }
 
-    bool isLoadingLibrary() const { return pendingLibraryRequests_ > 0; }
-    bool isLoadingShowDetails() const { return loadingShowDetails_; }
+    bool isLoadingLibrary() const { return !pendingLibraryOps_.isEmpty(); }
 
     QString selectedShowTitle() const { return selectedShowTitle_; }
     QString selectedShowPosterUrl() const { return selectedShowPosterUrl_; }
@@ -70,7 +70,6 @@ public:
     QString toastLevel() const { return toastLevel_; }
 
     Q_INVOKABLE void refreshLibrary(bool manual = false);
-    Q_INVOKABLE void reshuffleHome();
     Q_INVOKABLE void adjustUiScale(double delta);
     Q_INVOKABLE void resetUiScale();
     Q_INVOKABLE QString thumbnailSource(const QString &url,
@@ -80,8 +79,8 @@ public:
     Q_INVOKABLE void openShowDetails(const QString &showTitle, const QString &startYear = QString());
 
     Q_INVOKABLE QVariantMap movieByKey(const QString &groupKey) const;
-    Q_INVOKABLE QVariantList movieVersionsForRow(int row) const;
     Q_INVOKABLE QVariantList movieVersionsForKey(const QString &groupKey) const;
+    Q_INVOKABLE QVariantList episodeVersionsForRow(int row) const;
 
     QVariantList heroHome() const { return heroHome_; }
     QVariantList heroMovies() const { return heroMovies_; }
@@ -110,11 +109,10 @@ public:
                                             int episodeNumber,
                                             const QString &episodeTitle);
 
-    Q_INVOKABLE void copyCdnLink(int accountId, int torrentId, int fileId);
-    Q_INVOKABLE void markCompleted(int accountId, int torrentId, int fileId);
     Q_INVOKABLE void showToast(const QString &message, const QString &level = QStringLiteral("info"));
     Q_INVOKABLE void dismissToast();
     Q_INVOKABLE static QString formatDuration(double seconds);
+    Q_INVOKABLE static QString localPathFromUrl(const QUrl &url);
 
 signals:
     void loadingLibraryChanged();
@@ -126,13 +124,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    struct CopyTarget {
-        int accountId = 0;
-        int torrentId = 0;
-        int fileId = 0;
-    };
-
-    void decrementLibraryPending();
+    void completeLibraryOp(const QString &op);
+    void clearSelectedShow();
     void clearLibraryState();
     void rebuildRandomCatalog();
 
@@ -147,8 +140,9 @@ private:
     relay::core::TvShowListModel tvShowsModel_;
     relay::core::TvEpisodeListModel episodesModel_;
 
-    int pendingLibraryRequests_ = 0;
-    bool loadingShowDetails_ = false;
+    QSet<QString> pendingLibraryOps_;
+    bool emittingSnapshots_ = false;
+    bool wasPlaybackActive_ = false;
     bool manualRefreshInFlight_ = false;
     bool anyLibraryDiff_ = false;
     bool moviesLoaded_ = false;
@@ -160,8 +154,6 @@ private:
     QString selectedShowOverview_;
     QString selectedShowYear_;
     QVariantList selectedShowSeasons_;
-
-    std::optional<CopyTarget> pendingCopyTarget_;
 
     bool toastVisible_ = false;
     QString toastMessage_;

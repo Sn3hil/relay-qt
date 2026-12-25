@@ -52,10 +52,8 @@ public:
     void setSearchQuery(const QString &query);
 
     const QList<MovieGroup> &allGroups() const { return allGroups_; }
-    const QList<MovieGroup> &filteredGroups() const { return filtered_; }
     QList<MovieItem> versionsForGroup(int row) const;
     Q_INVOKABLE QVariantMap get(int row) const;
-    Q_INVOKABLE int rowForGroupKey(const QString &groupKey) const;
     Q_INVOKABLE QVariantMap getByGroupKey(const QString &groupKey) const;
     QList<MovieItem> versionsForGroupKey(const QString &groupKey) const;
 
@@ -112,6 +110,15 @@ private:
     QString searchQuery_;
 };
 
+struct TvEpisodeGroup {
+    int seasonNumber = 0;
+    int episodeNumber = 0;
+    QString episodeTitle;
+    QString episodeOverview;
+    QString stillUrl;
+    QList<TvEpisodeItem> versions;
+};
+
 class TvEpisodeListModel final : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int activeSeason READ activeSeason WRITE setActiveSeason NOTIFY activeSeasonChanged)
@@ -131,6 +138,7 @@ public:
         SizeFormattedRole,
         PercentRole,
         CompletedRole,
+        VersionCountRole,
     };
 
     explicit TvEpisodeListModel(QObject *parent = nullptr);
@@ -143,6 +151,7 @@ public:
     QList<int> availableSeasons() const;
     int activeSeason() const { return activeSeason_; }
     void setActiveSeason(int seasonNumber);
+    QList<TvEpisodeItem> versionsForRow(int row) const;
     Q_INVOKABLE QVariantMap get(int row) const;
 
 signals:
@@ -154,7 +163,7 @@ private:
 
     TvShowDetails details_;
     int activeSeason_ = 0;
-    QList<TvEpisodeItem> visibleEpisodes_;
+    QList<TvEpisodeGroup> visibleEpisodes_;
 };
 
 class ContinueWatchingModel final : public QAbstractListModel {

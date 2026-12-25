@@ -80,7 +80,12 @@ ApplicationWindow {
 
     function isEditableItem(item) {
         if (!item) return false;
-        return item.cursorPosition !== undefined || item.canPaste !== undefined;
+        return item.cursorPosition !== undefined || item.canPaste !== undefined ||
+               item.isKeyRecorder === true;
+    }
+
+    function isRecordingShortcut() {
+        return Boolean(rootWindow.activeFocusItem && rootWindow.activeFocusItem.isKeyRecorder === true);
     }
 
     Timer {
@@ -95,22 +100,22 @@ ApplicationWindow {
 
         Shortcut {
             sequences: ["Alt+1"]
-            enabled: ctxAuth.authenticated && !playerView.active
+            enabled: ctxAuth.authenticated && !playerView.active && !rootWindow.isRecordingShortcut()
             onActivated: rootWindow.switchTab("home")
         }
         Shortcut {
             sequences: ["Alt+2"]
-            enabled: ctxAuth.authenticated && !playerView.active
+            enabled: ctxAuth.authenticated && !playerView.active && !rootWindow.isRecordingShortcut()
             onActivated: rootWindow.switchTab("movies")
         }
         Shortcut {
             sequences: ["Alt+3"]
-            enabled: ctxAuth.authenticated && !playerView.active
+            enabled: ctxAuth.authenticated && !playerView.active && !rootWindow.isRecordingShortcut()
             onActivated: rootWindow.switchTab("shows")
         }
         Shortcut {
             sequences: ["Alt+4"]
-            enabled: ctxAuth.authenticated && !playerView.active
+            enabled: ctxAuth.authenticated && !playerView.active && !rootWindow.isRecordingShortcut()
             onActivated: rootWindow.switchTab("settings")
         }
         Shortcut {
@@ -124,10 +129,10 @@ ApplicationWindow {
         }
         Shortcut {
             sequences: ["Alt+Left", "Back"]
-            enabled: ctxAuth.authenticated && !playerView.active
+            enabled: ctxAuth.authenticated && !playerView.active && !rootWindow.isRecordingShortcut()
             onActivated: {
                 if (versionDialog.open) {
-                    versionDialog.open = false;
+                    versionDialog.closed();
                 } else if (rootWindow.subPage === "movieDetails") {
                     rootWindow.subPage = "";
                     browseView.focusPrimary(true);
@@ -147,10 +152,10 @@ ApplicationWindow {
         model: ctxPluginManager ? ctxPluginManager.activeEntryPlugins : []
         delegate: Loader {
             required property var modelData
-            source: modelData.qmlUrl
-            onLoaded: {
-                if (!item) return;
-                item.pluginApi = ctxPluginManager.bridgeForPlugin(modelData.pluginId);
+            Component.onCompleted: {
+                setSource(modelData.qmlUrl, {
+                    pluginApi: ctxPluginManager.bridgeForPlugin(modelData.pluginId)
+                });
             }
         }
     }
@@ -163,7 +168,8 @@ ApplicationWindow {
 
         onVisibleChanged: {
             if (visible && !playerView.active && rootWindow.subPage === "") {
-                browseView.focusPrimary(false);
+                if (rootWindow.activeTab === "settings") settingsView.focusPrimary();
+                else browseView.focusPrimary(false);
             }
         }
 
@@ -200,7 +206,10 @@ ApplicationWindow {
                 (rootWindow.activeTab === "movies" || rootWindow.activeTab === "shows") &&
                 !rootWindow.isEditableItem(rootWindow.activeFocusItem)) {
                 var cleanMods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
-                if (event.key === Qt.Key_Backspace && cleanMods === 0 && ctxApp.moviesModel.searchQuery.length > 0) {
+                var activeQueryLen = rootWindow.activeTab === "shows"
+                                     ? ctxApp.tvShowsModel.searchQuery.length
+                                     : ctxApp.moviesModel.searchQuery.length;
+                if (event.key === Qt.Key_Backspace && cleanMods === 0 && activeQueryLen > 0) {
                     event.accepted = true;
                     topNav.focusSearch();
                     return;
@@ -269,6 +278,7 @@ ApplicationWindow {
                 movieDetailsView.focusPrimary();
             }
             onSelectVersionRequested: function(title, year, versions) {
+                versionDialog.pendingEpisode = null;
                 versionDialog.movieTitle = title;
                 versionDialog.movieYear = year;
                 versionDialog.versions = versions;
@@ -306,6 +316,13 @@ ApplicationWindow {
             onBackRequested: {
                 rootWindow.subPage = "";
                 browseView.focusPrimary(true);
+            }
+            onSelectVersionRequested: function(title, versions, episodeMeta) {
+                versionDialog.pendingEpisode = episodeMeta;
+                versionDialog.movieTitle = title;
+                versionDialog.movieYear = "";
+                versionDialog.versions = versions;
+                versionDialog.open = true;
             }
 
             transform: Translate {
@@ -362,7 +379,6 @@ ApplicationWindow {
         }
 
         Item {
-            id: macTitlebarDragArea
             visible: rootWindow.macTitlebarOverlay
             anchors.top: parent.top
             anchors.left: parent.left
@@ -430,7 +446,7 @@ ApplicationWindow {
         theme: theme
         authManager: ctxAuth
         config: ctxConfig
-        onVisibleChanged: if (visible) forceActiveFocus()
+        onVisibleChanged: if (visible) focusPrimary()
         Behavior on opacity {
             NumberAnimation {
                 duration: theme.animMedium
@@ -469,6 +485,7 @@ ApplicationWindow {
             ctxPlayback.stopPlayback();
             if (rootWindow.subPage === "movieDetails") movieDetailsView.focusPrimary();
             else if (rootWindow.subPage === "showDetails") showDetailsView.focusPrimary();
+            else if (rootWindow.activeTab === "settings") settingsView.focusPrimary();
             else browseView.focusPrimary(true);
         }
 
@@ -490,15 +507,26 @@ ApplicationWindow {
 
     SelectVersionDialog {
         id: versionDialog
+        property var pendingEpisode: null
         theme: theme
         onClosed: {
             open = false;
+            pendingEpisode = null;
             if (rootWindow.subPage === "movieDetails") movieDetailsView.focusPrimary();
+            else if (rootWindow.subPage === "showDetails") showDetailsView.focusPrimary();
         }
         onVersionChosen: function(v) {
+            var ep = pendingEpisode;
             open = false;
-            ctxApp.playMovieVersion(
-                v.accountId, v.torrentId, v.fileId, movieTitle, movieYear);
+            pendingEpisode = null;
+            if (ep) {
+                ctxApp.playEpisode(
+                    v.accountId, v.torrentId, v.fileId,
+                    ep.showTitle, ep.seasonNumber, ep.episodeNumber, ep.episodeTitle);
+            } else {
+                ctxApp.playMovieVersion(
+                    v.accountId, v.torrentId, v.fileId, movieTitle, movieYear);
+            }
         }
     }
 
@@ -546,7 +574,9 @@ ApplicationWindow {
 
     ToastBanner {
         anchors.top: parent.top
-        anchors.topMargin: (rootWindow.macTitlebarOverlay && rootWindow.width < 660) ? 90 : 64
+        anchors.topMargin: topNav.shown
+                           ? (topNav.y + topNav.height + 10)
+                           : (rootWindow.macTitlebarOverlay ? 44 : 16)
         anchors.left: parent.left
         anchors.right: parent.right
         z: 200

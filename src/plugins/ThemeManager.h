@@ -40,6 +40,7 @@ private:
 
     relay::core::Config *config_ = nullptr;
     QList<PluginManifest> themePlugins_;
+    QString desiredThemeId_ = QStringLiteral("relay-noir");
     QString activeThemeId_ = QStringLiteral("relay-noir");
     QVariantMap resolvedTokens_;
     QString customOsdUrl_;

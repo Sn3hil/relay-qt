@@ -13,13 +13,28 @@
 #include <QUrlQuery>
 
 namespace relay::core {
+
+QString extractApiErrorMessage(const QByteArray &body, const QString &fallback) {
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (doc.isObject()) {
+        const QJsonObject obj = doc.object();
+        if (const QString err = obj.value(QStringLiteral("error")).toString(); !err.isEmpty()) {
+            const QString desc = obj.value(QStringLiteral("error_description")).toString();
+            return desc.isEmpty() ? err : QStringLiteral("%1: %2").arg(err, desc);
+        }
+    }
+    return fallback;
+}
+
 namespace {
 
 constexpr auto kSecretTokenKey = "relay_bearer_token";
+constexpr qsizetype kMaxLoopbackRequestBytes = 16 * 1024;
+constexpr int kOAuthRequestTimeoutMs = 15000;
 
 QByteArray randomBytes(int count) {
     QByteArray buf(count, Qt::Uninitialized);
-    auto *rng = QRandomGenerator::global();
+    auto *rng = QRandomGenerator::system();
     for (int i = 0; i < count; i += 4) {
         const quint32 word = rng->generate();
         const int take = qMin(4, count - i);
@@ -30,16 +45,25 @@ QByteArray randomBytes(int count) {
     return buf;
 }
 
-QString extractJsonError(const QByteArray &body, const QString &fallback) {
-    const QJsonDocument doc = QJsonDocument::fromJson(body);
-    if (doc.isObject()) {
-        const QJsonObject obj = doc.object();
-        if (const QString err = obj.value(QStringLiteral("error")).toString(); !err.isEmpty()) {
-            const QString desc = obj.value(QStringLiteral("error_description")).toString();
-            return desc.isEmpty() ? err : QStringLiteral("%1: %2").arg(err, desc);
-        }
-    }
-    return fallback;
+int effectivePort(const QUrl &url) {
+    if (url.port() > 0) return url.port();
+    if (url.scheme() == QLatin1String("https")) return 443;
+    if (url.scheme() == QLatin1String("http")) return 80;
+    return -1;
+}
+
+bool isSameOriginHttpEndpoint(const QString &candidate, const QString &baseUrl) {
+    const QUrl url(candidate, QUrl::StrictMode);
+    const QUrl base(baseUrl, QUrl::StrictMode);
+    if (!url.isValid() || !base.isValid()) return false;
+    const QString scheme = url.scheme().toLower();
+    const QString baseScheme = base.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) return false;
+    if (scheme != baseScheme) return false;
+    if (url.host().compare(base.host(), Qt::CaseInsensitive) != 0) return false;
+    if (effectivePort(url) != effectivePort(base)) return false;
+    if (!url.userInfo().isEmpty()) return false;
+    return true;
 }
 
 void writeHttpResponse(QTcpSocket *socket, int statusCode, const QByteArray &statusText, const QByteArray &htmlBody) {
@@ -69,14 +93,21 @@ AuthManager::AuthManager(Config *config,
     , nam_(nam) {
     if (!nam_) {
         nam_ = new QNetworkAccessManager(this);
-        ownsNam_ = true;
     }
     if (!secretStore_) {
         secretStore_ = std::make_shared<MemorySecretStore>();
     }
+    if (config_) {
+        connect(config_, &Config::serverUrlChanged, this, [this]() {
+            if (isAuthenticated() || busy_ || callbackServer_ || activeVerifyReply_ || activeOAuthReply_) {
+                signOut();
+            }
+        });
+    }
 }
 
 AuthManager::~AuthManager() {
+    abortVerifyReply();
     cancelOAuthSignIn();
 }
 
@@ -104,10 +135,6 @@ QString AuthManager::keyringWarningMessage() const {
         .arg(secretStore_->backendName());
 }
 
-quint16 AuthManager::oauthLoopbackPort() const {
-    return callbackServer_ ? callbackServer_->serverPort() : 0;
-}
-
 void AuthManager::setBusy(bool busy) {
     if (busy_ == busy) return;
     busy_ = busy;
@@ -121,10 +148,29 @@ void AuthManager::setInitializing(bool initializing) {
 }
 
 void AuthManager::setError(const QString &message) {
-    lastError_ = message;
     if (!message.isEmpty()) {
         qCWarning(relayAuth) << message;
         emit errorOccurred(message);
+    }
+}
+
+void AuthManager::abortVerifyReply() {
+    if (activeVerifyReply_) {
+        QNetworkReply *reply = activeVerifyReply_;
+        activeVerifyReply_.clear();
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
+    }
+}
+
+void AuthManager::abortOAuthReply() {
+    if (activeOAuthReply_) {
+        QNetworkReply *reply = activeOAuthReply_;
+        activeOAuthReply_.clear();
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
 }
 
@@ -137,17 +183,23 @@ void AuthManager::restoreSession() {
 
     QString readErr;
     const auto stored = secretStore_->readSecret(QString::fromLatin1(kSecretTokenKey), &readErr);
-    if (!stored.has_value() || stored->trimmed().isEmpty()) {
+    if (!readErr.isEmpty()) {
+        qCWarning(relayAuth) << "Failed to read stored secret:" << readErr;
+        setInitializing(false);
+        return;
+    }
+    const QString token = stored.has_value() ? stored->trimmed() : QString();
+    if (token.isEmpty()) {
         setInitializing(false);
         return;
     }
 
     setInitializing(true);
     const AuthMethod savedMethod = config_->authMethod() == AuthMethod::None
-                                       ? (stored->startsWith(QLatin1String("oauth:")) ? AuthMethod::OAuth
-                                                                                      : AuthMethod::ApiKey)
+                                       ? (token.startsWith(QLatin1String("oauth:")) ? AuthMethod::OAuth
+                                                                                    : AuthMethod::ApiKey)
                                        : config_->authMethod();
-    verifyToken(stored->trimmed(), savedMethod, false);
+    verifyToken(token, savedMethod, false);
 }
 
 void AuthManager::signInWithApiKey(const QString &apiKey) {
@@ -158,13 +210,16 @@ void AuthManager::signInWithApiKey(const QString &apiKey) {
     }
     setInitializing(false);
     cancelOAuthSignIn();
-    lastError_.clear();
     verifyToken(trimmed, AuthMethod::ApiKey, true);
 }
 
 void AuthManager::verifyToken(const QString &token, AuthMethod method, bool persistOnSuccess) {
+    abortVerifyReply();
+    const quint64 epoch = ++authEpoch_;
+
     const QString base = config_->serverUrl();
     if (base.isEmpty()) {
+        setBusy(false);
         setInitializing(false);
         setError(QStringLiteral("Relay server URL is not configured."));
         return;
@@ -176,19 +231,25 @@ void AuthManager::verifyToken(const QString &token, AuthMethod method, bool pers
     req.setRawHeader("Authorization", QByteArray("Bearer ") + token.toUtf8());
 
     QNetworkReply *reply = nam_->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, token, method, persistOnSuccess]() {
+    activeVerifyReply_ = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, token, method, persistOnSuccess]() {
+        if (activeVerifyReply_ == reply) {
+            activeVerifyReply_.clear();
+        }
         reply->deleteLater();
+        if (epoch != authEpoch_) return;
+
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         setBusy(false);
 
         if (reply->error() != QNetworkReply::NoError || status != 200) {
-            if (!persistOnSuccess && (status == 401 || status == 404)) {
+            if (!persistOnSuccess && status == 401) {
                 secretStore_->deleteSecret(QString::fromLatin1(kSecretTokenKey));
                 config_->setAuthMethod(AuthMethod::None);
             }
             setInitializing(false);
-            setError(extractJsonError(
+            setError(extractApiErrorMessage(
                 body,
                 reply->errorString().isEmpty()
                     ? QStringLiteral("Authentication failed (HTTP %1)").arg(status)
@@ -206,7 +267,6 @@ void AuthManager::verifyToken(const QString &token, AuthMethod method, bool pers
 
         bearerToken_ = token;
         username_ = user;
-        lastError_.clear();
 
         if (persistOnSuccess) {
             QString writeErr;
@@ -230,7 +290,6 @@ void AuthManager::startOAuthSignIn() {
     }
 
     cancelOAuthSignIn();
-    lastError_.clear();
     setBusy(true);
 
     startLoopbackServer();
@@ -243,31 +302,39 @@ void AuthManager::startOAuthSignIn() {
     oauthState_ = QString::fromLatin1(
         randomBytes(16).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
     oauthRedirectUri_ = QStringLiteral("http://127.0.0.1:%1/callback").arg(callbackServer_->serverPort());
+    oauthServerBase_ = config_->serverUrl();
 
     fetchOAuthMetadataAndRegister();
 }
 
 void AuthManager::cancelOAuthSignIn() {
+    ++oauthEpoch_;
+    abortOAuthReply();
     if (callbackServer_) {
         callbackServer_->close();
         callbackServer_.reset();
     }
+    loopbackBuffer_.clear();
     pkceVerifier_.clear();
     oauthState_.clear();
     oauthRedirectUri_.clear();
     oauthClientId_.clear();
     oauthAuthorizationEndpoint_.clear();
     oauthTokenEndpoint_.clear();
-    setBusy(false);
+    oauthServerBase_.clear();
+    if (!activeVerifyReply_) {
+        setBusy(false);
+    }
 }
 
 void AuthManager::signOut() {
+    ++authEpoch_;
+    abortVerifyReply();
     setInitializing(false);
     cancelOAuthSignIn();
     secretStore_->deleteSecret(QString::fromLatin1(kSecretTokenKey));
     bearerToken_.clear();
     username_.clear();
-    lastError_.clear();
     config_->setAuthMethod(AuthMethod::None);
     emit authStateChanged();
 }
@@ -293,9 +360,29 @@ void AuthManager::startLoopbackServer() {
 }
 
 void AuthManager::handleLoopbackConnection(QTcpSocket *socket) {
-    const QByteArray raw = socket->readAll();
-    const int lineEnd = raw.indexOf("\r\n");
-    const QByteArray requestLine = lineEnd >= 0 ? raw.left(lineEnd) : raw;
+    if (!callbackServer_ || oauthState_.isEmpty()) {
+        socket->disconnectFromHost();
+        return;
+    }
+
+    loopbackBuffer_.append(socket->readAll());
+    if (loopbackBuffer_.size() > kMaxLoopbackRequestBytes) {
+        loopbackBuffer_.clear();
+        socket->disconnect(this);
+        writeHttpResponse(socket, 413, "Payload Too Large", "<h1>Request Too Large</h1>");
+        return;
+    }
+    const int lineEnd = loopbackBuffer_.indexOf("\r\n");
+    if (lineEnd < 0 && loopbackBuffer_.indexOf('\n') < 0) {
+        return;
+    }
+
+    socket->disconnect(this);
+    const QByteArray raw = loopbackBuffer_;
+    loopbackBuffer_.clear();
+
+    const int sep = lineEnd >= 0 ? lineEnd : raw.indexOf('\n');
+    const QByteArray requestLine = raw.left(sep);
     const QList<QByteArray> parts = requestLine.split(' ');
     if (parts.size() < 2) {
         writeHttpResponse(socket, 400, "Bad Request", "<h1>Bad OAuth Callback</h1>");
@@ -309,7 +396,16 @@ void AuthManager::handleLoopbackConnection(QTcpSocket *socket) {
     }
 
     const QUrlQuery query(reqUrl);
-    if (const QString err = query.queryItemValue(QStringLiteral("error")); !err.isEmpty()) {
+    const QString state = query.queryItemValue(QStringLiteral("state"), QUrl::FullyDecoded);
+    if (state != oauthState_) {
+        writeHttpResponse(socket, 400, "Bad Request",
+                          "<h1>Invalid OAuth Callback</h1><p>State mismatch.</p>");
+        cancelOAuthSignIn();
+        setError(QStringLiteral("OAuth callback state mismatch."));
+        return;
+    }
+
+    if (const QString err = query.queryItemValue(QStringLiteral("error"), QUrl::FullyDecoded); !err.isEmpty()) {
         writeHttpResponse(socket, 400, "Bad Request",
                           "<h1>Relay Sign-In Cancelled</h1><p>You can close this tab.</p>");
         cancelOAuthSignIn();
@@ -317,13 +413,12 @@ void AuthManager::handleLoopbackConnection(QTcpSocket *socket) {
         return;
     }
 
-    const QString code = query.queryItemValue(QStringLiteral("code"));
-    const QString state = query.queryItemValue(QStringLiteral("state"));
-    if (code.isEmpty() || state != oauthState_) {
+    const QString code = query.queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded);
+    if (code.isEmpty()) {
         writeHttpResponse(socket, 400, "Bad Request",
-                          "<h1>Invalid OAuth Callback</h1><p>State mismatch or missing code.</p>");
+                          "<h1>Invalid OAuth Callback</h1><p>Missing authorization code.</p>");
         cancelOAuthSignIn();
-        setError(QStringLiteral("OAuth callback state mismatch or missing authorization code."));
+        setError(QStringLiteral("OAuth callback missing authorization code."));
         return;
     }
 
@@ -334,6 +429,7 @@ void AuthManager::handleLoopbackConnection(QTcpSocket *socket) {
         "<html><body style='background:#000;color:#fff;font-family:sans-serif;text-align:center;padding:64px'>"
         "<h2>Signed in to Relay</h2><p>You can close this browser tab and return to relay-qt.</p></body></html>");
 
+    oauthState_.clear();
     if (callbackServer_) {
         callbackServer_->close();
     }
@@ -341,12 +437,21 @@ void AuthManager::handleLoopbackConnection(QTcpSocket *socket) {
 }
 
 void AuthManager::fetchOAuthMetadataAndRegister() {
-    const QString base = config_->serverUrl();
+    const quint64 epoch = oauthEpoch_;
+    const QString base = oauthServerBase_;
     QNetworkRequest req(QUrl(base + QStringLiteral("/.well-known/oauth-authorization-server")));
+    req.setTransferTimeout(kOAuthRequestTimeoutMs);
     QNetworkReply *reply = nam_->get(req);
+    activeOAuthReply_ = reply;
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, base]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, base]() {
+        if (activeOAuthReply_ == reply) {
+            activeOAuthReply_.clear();
+        }
         reply->deleteLater();
+        if (epoch != oauthEpoch_ || !callbackServer_ || !callbackServer_->isListening()) {
+            return;
+        }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
         QString regEndpoint = base + QStringLiteral("/api/oauth/register");
@@ -355,15 +460,19 @@ void AuthManager::fetchOAuthMetadataAndRegister() {
 
         if (reply->error() == QNetworkReply::NoError && status == 200) {
             const QJsonObject meta = QJsonDocument::fromJson(reply->readAll()).object();
-            if (const QString r = meta.value(QStringLiteral("registration_endpoint")).toString(); !r.isEmpty()) {
-                regEndpoint = r;
+            const QString r = meta.value(QStringLiteral("registration_endpoint")).toString();
+            const QString a = meta.value(QStringLiteral("authorization_endpoint")).toString();
+            const QString t = meta.value(QStringLiteral("token_endpoint")).toString();
+            if ((!r.isEmpty() && !isSameOriginHttpEndpoint(r, base)) ||
+                (!a.isEmpty() && !isSameOriginHttpEndpoint(a, base)) ||
+                (!t.isEmpty() && !isSameOriginHttpEndpoint(t, base))) {
+                cancelOAuthSignIn();
+                setError(QStringLiteral("OAuth metadata returned an untrusted or cross-origin endpoint."));
+                return;
             }
-            if (const QString a = meta.value(QStringLiteral("authorization_endpoint")).toString(); !a.isEmpty()) {
-                authEndpoint = a;
-            }
-            if (const QString t = meta.value(QStringLiteral("token_endpoint")).toString(); !t.isEmpty()) {
-                tokenEndpoint = t;
-            }
+            if (!r.isEmpty()) regEndpoint = r;
+            if (!a.isEmpty()) authEndpoint = a;
+            if (!t.isEmpty()) tokenEndpoint = t;
         } else {
             qCDebug(relayAuth) << "OAuth discovery returned" << status << "- falling back to default endpoints";
         }
@@ -379,23 +488,32 @@ void AuthManager::registerClientAndLaunchBrowser(const QString &registrationEndp
         return;
     }
 
+    const quint64 epoch = oauthEpoch_;
     QJsonObject payload;
     payload.insert(QStringLiteral("client_name"), QStringLiteral("relay-qt"));
     payload.insert(QStringLiteral("redirect_uris"), QJsonArray{oauthRedirectUri_});
 
     QNetworkRequest req{QUrl(registrationEndpoint)};
+    req.setTransferTimeout(kOAuthRequestTimeoutMs);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
 
     QNetworkReply *reply = nam_->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    activeOAuthReply_ = reply;
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, authorizationEndpoint, tokenEndpoint]() {
+            [this, reply, epoch, authorizationEndpoint, tokenEndpoint]() {
+                if (activeOAuthReply_ == reply) {
+                    activeOAuthReply_.clear();
+                }
                 reply->deleteLater();
+                if (epoch != oauthEpoch_ || !callbackServer_ || !callbackServer_->isListening()) {
+                    return;
+                }
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
                 const QByteArray body = reply->readAll();
 
                 if (reply->error() != QNetworkReply::NoError || (status != 200 && status != 201)) {
                     cancelOAuthSignIn();
-                    setError(extractJsonError(
+                    setError(extractApiErrorMessage(
                         body, QStringLiteral("OAuth client registration failed (HTTP %1)").arg(status)));
                     return;
                 }
@@ -409,7 +527,7 @@ void AuthManager::registerClientAndLaunchBrowser(const QString &registrationEndp
                 oauthTokenEndpoint_ = tokenEndpoint;
 
                 QUrl authUrl(oauthAuthorizationEndpoint_);
-                QUrlQuery q;
+                QUrlQuery q(authUrl);
                 q.addQueryItem(QStringLiteral("response_type"), QStringLiteral("code"));
                 q.addQueryItem(QStringLiteral("client_id"), oauthClientId_);
                 q.addQueryItem(QStringLiteral("redirect_uri"), oauthRedirectUri_);
@@ -418,12 +536,14 @@ void AuthManager::registerClientAndLaunchBrowser(const QString &registrationEndp
                 q.addQueryItem(QStringLiteral("state"), oauthState_);
                 authUrl.setQuery(q);
 
-                qCInfo(relayAuth) << "Opening browser for OAuth PKCE authorization:" << authUrl.toString();
+                qCInfo(relayAuth) << "Opening browser for OAuth PKCE authorization at"
+                                  << authUrl.toString(QUrl::RemoveQuery);
                 emit openExternalUrlRequested(authUrl);
             });
 }
 
 void AuthManager::exchangeAuthCode(const QString &code) {
+    const quint64 epoch = oauthEpoch_;
     QUrlQuery form;
     form.addQueryItem(QStringLiteral("grant_type"), QStringLiteral("authorization_code"));
     form.addQueryItem(QStringLiteral("code"), code);
@@ -434,26 +554,37 @@ void AuthManager::exchangeAuthCode(const QString &code) {
     }
 
     QNetworkRequest req{QUrl(oauthTokenEndpoint_)};
+    req.setTransferTimeout(kOAuthRequestTimeoutMs);
     req.setHeader(QNetworkRequest::ContentTypeHeader,
                   QStringLiteral("application/x-www-form-urlencoded"));
 
     QNetworkReply *reply = nam_->post(req, form.toString(QUrl::FullyEncoded).toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    activeOAuthReply_ = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch]() {
+        if (activeOAuthReply_ == reply) {
+            activeOAuthReply_.clear();
+        }
         reply->deleteLater();
+        if (epoch != oauthEpoch_) return;
+
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
 
         const QJsonObject obj = QJsonDocument::fromJson(body).object();
-        const QString accessToken = obj.value(QStringLiteral("access_token")).toString();
+        const QString accessToken = obj.value(QStringLiteral("access_token")).toString().trimmed();
         if (reply->error() != QNetworkReply::NoError || status != 200 || accessToken.isEmpty()) {
             cancelOAuthSignIn();
-            setError(extractJsonError(body, QStringLiteral("OAuth token exchange failed (HTTP %1)").arg(status)));
+            setError(extractApiErrorMessage(body, QStringLiteral("OAuth token exchange failed (HTTP %1)").arg(status)));
             return;
         }
 
         callbackServer_.reset();
         pkceVerifier_.clear();
-        oauthState_.clear();
+        oauthRedirectUri_.clear();
+        oauthClientId_.clear();
+        oauthAuthorizationEndpoint_.clear();
+        oauthTokenEndpoint_.clear();
+        oauthServerBase_.clear();
         verifyToken(accessToken, AuthMethod::OAuth, true);
     });
 }

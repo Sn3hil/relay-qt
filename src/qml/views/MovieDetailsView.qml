@@ -91,6 +91,7 @@ Item {
                     blurEnabled: true
                     blurMax: 32
                     blur: 0.35
+                    autoPaddingEnabled: false
                     opacity: backdropRaw.status === Image.Ready ? 1.0 : 0.0
                     visible: opacity > 0.01
                     Behavior on opacity {
@@ -329,7 +330,15 @@ Item {
                 readonly property int cardW: Math.round(178 * theme.uiScale)
                 readonly property int cardH: Math.round(267 * theme.uiScale)
                 readonly property int cardHoverPad: Math.max(8, Math.ceil(cardH * 0.025))
-                visible: (appController.homeMovies || []).length > 1
+                readonly property var filteredMoreMovies: {
+                    var list = appController.homeMovies || [];
+                    var out = [];
+                    for (var i = 0; i < list.length; ++i) {
+                        if (list[i].groupKey !== root.movieGroupKey) out.push(list[i]);
+                    }
+                    return out;
+                }
+                visible: filteredMoreMovies.length > 0
                 Layout.fillWidth: true
                 Layout.leftMargin: theme.sp(39)
                 Layout.rightMargin: theme.sp(39)
@@ -362,7 +371,7 @@ Item {
                         cacheBuffer: 420
                         clip: false
                         activeFocusOnTab: count > 0
-                        model: appController.homeMovies
+                        model: moreSection.filteredMoreMovies
 
                         onActiveFocusChanged: {
                             if (activeFocus) {
@@ -374,13 +383,13 @@ Item {
                         Keys.onLeftPressed: {
                             if (currentIndex > 0) {
                                 currentIndex -= 1;
-                                moreNav.ensureIndexVisible(currentIndex, Math.round(178 * theme.uiScale), theme.sp(22));
+                                moreNav.ensureIndexVisible(currentIndex, moreSection.cardW, theme.sp(22));
                             }
                         }
                         Keys.onRightPressed: {
                             if (currentIndex + 1 < count) {
                                 currentIndex += 1;
-                                moreNav.ensureIndexVisible(currentIndex, Math.round(178 * theme.uiScale), theme.sp(22));
+                                moreNav.ensureIndexVisible(currentIndex, moreSection.cardW, theme.sp(22));
                             }
                         }
                         Keys.onUpPressed: {
@@ -396,13 +405,10 @@ Item {
                             required property int index
                             required property var modelData
 
-                            readonly property bool notCurrent: modelData.groupKey !== root.movieGroupKey
-                            visible: notCurrent
-                            width: visible ? moreSection.cardW : 0
+                            width: moreSection.cardW
                             height: moreSection.cardH + moreSection.cardHoverPad * 2
 
                             function activate() {
-                                if (!visible) return;
                                 moreList.currentIndex = index;
                                 scroller.contentY = 0;
                                 root.openMovie(modelData.groupKey);

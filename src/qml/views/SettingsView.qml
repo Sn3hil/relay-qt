@@ -46,16 +46,41 @@ Item {
         title: "Select mpv.conf"
         nameFilters: ["mpv config (*.conf)", "All files (*)"]
         onAccepted: {
-            var localPath = selectedFile.toString().replace("file://", "");
-            config.mpvCustomConfigPath = localPath;
+            config.mpvCustomConfigPath = appController.localPathFromUrl(selectedFile);
             config.mpvConfigMode = 2;
+        }
+    }
+
+    function commitServerUrl() {
+        var trimmed = srvEdit.text.trim();
+        config.serverUrl = trimmed;
+        var normTrimmed = trimmed.replace(/\/+$/, "");
+        var normStored = (config.serverUrl || "").replace(/\/+$/, "");
+        return normTrimmed.length > 0 && normTrimmed.toLowerCase() === normStored.toLowerCase();
+    }
+
+    function applyApiKey() {
+        if (!root.commitServerUrl()) {
+            appController.showToast("Enter a valid http:// or https:// server URL.", "error");
+            return;
+        }
+        authManager.signInWithApiKey(newApiInput.text);
+    }
+
+    Connections {
+        target: authManager
+        function onSignInSucceeded() {
+            if (root.showSwitchApiKey) {
+                newApiInput.text = "";
+                root.showSwitchApiKey = false;
+            }
         }
     }
 
     Flickable {
         id: scroller
         anchors.fill: parent
-        anchors.topMargin: 72
+        anchors.topMargin: Math.max(72, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
         contentWidth: width
         contentHeight: settingsCol.implicitHeight + 64
         boundsBehavior: Flickable.StopAtBounds
@@ -108,6 +133,7 @@ Item {
                             spacing: 2
 
                             Text {
+                                Layout.fillWidth: true
                                 text: "Signed in as " + (authManager.username || "unknown") +
                                       " (" + authManager.authMethodName + ")"
                                 textFormat: Text.PlainText
@@ -115,14 +141,17 @@ Item {
                                 font.family: theme.fontFamilyBody
                                 font.pixelSize: theme.sp(14)
                                 font.weight: Font.DemiBold
+                                wrapMode: Text.WordWrap
                             }
                             Text {
-                                text: config.serverUrl + " · Keyring: " +
-                                      (authManager.ephemeralSessionWarning ? "Memory only (not persisted)" : "System Keyring")
+                                Layout.fillWidth: true
+                                text: config.serverUrl + " · Credentials: " +
+                                      (authManager.ephemeralSessionWarning ? "Memory only (not persisted)" : "Saved")
                                 textFormat: Text.PlainText
                                 color: theme.textMuted
                                 font.family: theme.fontFamilyBody
                                 font.pixelSize: theme.sp(12)
+                                wrapMode: Text.WordWrap
                             }
                         }
 
@@ -246,12 +275,7 @@ Item {
                                 clip: true
                                 activeFocusOnTab: root.showSwitchApiKey
                                 onActiveFocusChanged: if (activeFocus) root.ensureVisible(newApiInput)
-                                Keys.onReturnPressed: {
-                                    config.serverUrl = srvEdit.text;
-                                    authManager.signInWithApiKey(text);
-                                    text = "";
-                                    root.showSwitchApiKey = false;
-                                }
+                                Keys.onReturnPressed: root.applyApiKey()
                                 Text {
                                     anchors.fill: parent
                                     verticalAlignment: TextInput.AlignVCenter
@@ -272,12 +296,7 @@ Item {
                             border.width: activeFocus ? 2 : 0
                             activeFocusOnTab: root.showSwitchApiKey
                             onActiveFocusChanged: if (activeFocus) root.ensureVisible(applyKeyBtn)
-                            function applyKey() {
-                                config.serverUrl = srvEdit.text;
-                                authManager.signInWithApiKey(newApiInput.text);
-                                newApiInput.text = "";
-                                root.showSwitchApiKey = false;
-                            }
+                            function applyKey() { root.applyApiKey(); }
                             Keys.onReturnPressed: applyKey()
                             Keys.onEnterPressed: applyKey()
                             Keys.onSpacePressed: applyKey()
@@ -353,13 +372,18 @@ Item {
                                 Keys.onSpacePressed: config.mpvConfigMode = mpvModeBtn.modelData.id
 
                                 Text {
-                                    anchors.centerIn: parent
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
                                     text: modelData.label
                                     textFormat: Text.PlainText
                                     color: active ? theme.primaryCtaFg : theme.textPrimary
                                     font.family: theme.fontFamilyBody
                                     font.pixelSize: theme.sp(13)
                                     font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
                                 }
 
                                 MouseArea {
@@ -446,7 +470,8 @@ Item {
                                 font.family: theme.fontFamilyBody
                                 font.pixelSize: theme.sp(12)
                             }
-                            RowLayout {
+                            Flow {
+                                Layout.fillWidth: true
                                 spacing: 6
                                 Repeater {
                                     id: hwdecRep
@@ -595,9 +620,10 @@ Item {
                             }
                             MouseArea {
                                 anchors.fill: parent
+                                preventStealing: true
                                 cursorShape: Qt.PointingHandCursor
-                                onPressed: function(m) { config.mpvVolume = Math.round(Math.max(0, Math.min(150, (m.x / width) * 150))); }
-                                onPositionChanged: function(m) { if (pressed) config.mpvVolume = Math.round(Math.max(0, Math.min(150, (m.x / width) * 150))); }
+                                onPressed: function(m) { config.mpvVolume = Math.round(Math.max(0, Math.min(150, (m.x / Math.max(1, width)) * 150))); }
+                                onPositionChanged: function(m) { if (pressed) config.mpvVolume = Math.round(Math.max(0, Math.min(150, (m.x / Math.max(1, width)) * 150))); }
                             }
                         }
 
@@ -694,6 +720,16 @@ Item {
                                 wrapMode: TextEdit.Wrap
                                 activeFocusOnTab: true
                                 text: config.mpvExtraOptions.join("\n")
+                                Keys.onTabPressed: function(event) {
+                                    event.accepted = true;
+                                    var next = nextItemInFocusChain(true);
+                                    if (next) next.forceActiveFocus();
+                                }
+                                Keys.onBacktabPressed: function(event) {
+                                    event.accepted = true;
+                                    var prev = nextItemInFocusChain(false);
+                                    if (prev) prev.forceActiveFocus();
+                                }
                                 onActiveFocusChanged: if (activeFocus) root.ensureVisible(extraOptsEdit)
                             }
                         }
@@ -955,7 +991,11 @@ Item {
                                 Behavior on color { ColorAnimation { duration: theme.animFast } }
 
                                 Text {
-                                    anchors.centerIn: parent
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 4
+                                    anchors.rightMargin: 4
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
                                     text: modelData.label
                                     textFormat: Text.PlainText
                                     color: active ? theme.primaryCtaFg : theme.textSecondary
@@ -1024,6 +1064,7 @@ Item {
 
                             MouseArea {
                                 anchors.fill: parent
+                                preventStealing: true
                                 cursorShape: Qt.PointingHandCursor
                                 onPressed: function(m) {
                                     var raw = 0.75 + (m.x / Math.max(1, width)) * 0.75;
@@ -1432,11 +1473,20 @@ Item {
                                     visible: expanded && Boolean(modelData.settingsQmlUrl)
                                     active: expanded && Boolean(modelData.settingsQmlUrl)
                                     Layout.fillWidth: true
-                                    source: modelData.settingsQmlUrl || ""
+                                    Component.onCompleted: {
+                                        if (active) {
+                                            setSource(modelData.settingsQmlUrl, { pluginApi: bridge });
+                                        }
+                                    }
+                                    onActiveChanged: {
+                                        if (active && status === Loader.Null) {
+                                            setSource(modelData.settingsQmlUrl, { pluginApi: bridge });
+                                        }
+                                    }
                                     onLoaded: {
-                                        if (!item) return;
-                                        item.pluginApi = bridge;
-                                        item.theme = theme;
+                                        if (item && item.hasOwnProperty("theme")) {
+                                            item.theme = Qt.binding(function() { return root.theme; });
+                                        }
                                     }
                                 }
 
@@ -1450,6 +1500,7 @@ Item {
                                             schema: modelData.settingsSchema || []
                                             pluginApi: bridge
                                             pluginManager: root.pluginManager
+                                            appController: root.appController
                                         }
                                     }
                                 }

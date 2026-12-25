@@ -76,6 +76,7 @@ private:
     void rebuildPluginState();
     void syncSidecarProcesses();
     void stopAllSidecars();
+    static void stopSidecarProcess(QProcess *proc);
 
     relay::core::Config *config_ = nullptr;
     std::shared_ptr<relay::core::SecretStore> secrets_;
@@ -84,7 +85,6 @@ private:
     relay::ui::AppController *app_ = nullptr;
     ThemeManager *themeManager_ = nullptr;
     QNetworkAccessManager *nam_ = nullptr;
-    bool ownsNam_ = false;
 
     QString builtInPluginsDir_;
     QString userPluginsDir_;
@@ -97,6 +97,8 @@ private:
     QVariantList activeSidebars_;
     QVariantList activeOsdOverlays_;
     QVariantList activeEntryPlugins_;
+    QStringList baseDiscoveryWarnings_;
+    QStringList sidecarWarnings_;
     QStringList discoveryWarnings_;
 };
 

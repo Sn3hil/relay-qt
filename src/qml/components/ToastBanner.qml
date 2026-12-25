@@ -15,160 +15,113 @@ Item {
     implicitHeight: stack.implicitHeight
     visible: keyringBanner.visible || transientBanner.visible
 
+    component BannerCard: Rectangle {
+        id: card
+        property bool shown: false
+        property string messageText: ""
+        property string iconName: "info"
+        property color iconColor: root.theme.accent
+        property color hoverTint: "#22FFFFFF"
+        signal dismissClicked()
+
+        opacity: shown ? 1.0 : 0.0
+        visible: opacity > 0.01
+        Layout.fillWidth: true
+        implicitHeight: row.implicitHeight + 24
+        radius: 14
+        border.width: 1
+
+        transform: Translate {
+            y: card.shown ? 0 : -14
+            Behavior on y {
+                NumberAnimation {
+                    duration: root.theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: root.theme.curveEnter
+                }
+            }
+        }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: root.theme.animMedium
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: root.theme.curveStandard
+            }
+        }
+
+        RowLayout {
+            id: row
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 10
+
+            MaterialIcon {
+                icon: card.iconName
+                size: 18
+                color: card.iconColor
+                Layout.alignment: Qt.AlignVCenter
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: card.messageText
+                textFormat: Text.PlainText
+                color: root.theme.textPrimary
+                font.family: root.theme.fontFamilyBody
+                font.pixelSize: root.theme.sp(13)
+                wrapMode: Text.WordWrap
+            }
+
+            Rectangle {
+                width: 26
+                height: 26
+                radius: 13
+                color: dismissMouse.containsMouse ? card.hoverTint : "transparent"
+                MaterialIcon {
+                    anchors.centerIn: parent
+                    icon: "close"
+                    size: 16
+                    color: root.theme.textSecondary
+                }
+                MouseArea {
+                    id: dismissMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: card.dismissClicked()
+                }
+            }
+        }
+    }
+
     ColumnLayout {
         id: stack
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(parent.width - 48, theme.sp(680))
         spacing: 8
 
-        Rectangle {
+        BannerCard {
             id: keyringBanner
-            readonly property bool shown: root.keyringWarningVisible && root.keyringWarningText.length > 0
-            opacity: shown ? 1.0 : 0.0
-            visible: opacity > 0.01
-            Layout.fillWidth: true
-            implicitHeight: keyringRow.implicitHeight + 18
-            radius: 14
+            shown: root.keyringWarningVisible && root.keyringWarningText.length > 0
+            messageText: root.keyringWarningText
+            iconName: "warning"
+            iconColor: "#F5B942"
+            hoverTint: "#33FFFFFF"
             color: theme.warningBg
             border.color: theme.warningBorder
-            border.width: 1
-
-            transform: Translate {
-                y: keyringBanner.shown ? 0 : -14
-                Behavior on y {
-                    NumberAnimation {
-                        duration: theme.animMedium
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: theme.curveEnter
-                    }
-                }
-            }
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: theme.animMedium
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: theme.curveStandard
-                }
-            }
-
-            RowLayout {
-                id: keyringRow
-                anchors.fill: parent
-                anchors.margins: 12
-                spacing: 10
-
-                MaterialIcon {
-                    icon: "warning"
-                    size: 18
-                    color: "#F5B942"
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.keyringWarningText
-                    textFormat: Text.PlainText
-                    color: theme.textPrimary
-                    font.family: theme.fontFamilyBody
-                    font.pixelSize: theme.sp(13)
-                    wrapMode: Text.WordWrap
-                }
-
-                Rectangle {
-                    width: 26
-                    height: 26
-                    radius: 13
-                    color: dismissKrMouse.containsMouse ? "#33FFFFFF" : "transparent"
-                    MaterialIcon {
-                        anchors.centerIn: parent
-                        icon: "close"
-                        size: 16
-                        color: theme.textSecondary
-                    }
-                    MouseArea {
-                        id: dismissKrMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.dismissKeyringWarning()
-                    }
-                }
-            }
+            onDismissClicked: root.dismissKeyringWarning()
         }
 
-        Rectangle {
+        BannerCard {
             id: transientBanner
-            readonly property bool shown: root.transientVisible && root.transientText.length > 0
-            opacity: shown ? 1.0 : 0.0
-            visible: opacity > 0.01
-            Layout.fillWidth: true
-            implicitHeight: transientRow.implicitHeight + 18
-            radius: 14
+            shown: root.transientVisible && root.transientText.length > 0
+            messageText: root.transientText
+            iconName: root.transientLevel === "error" ? "error" : "info"
+            iconColor: root.transientLevel === "error" ? "#F06A78" : theme.accent
+            hoverTint: "#22FFFFFF"
             color: root.transientLevel === "error" ? theme.dangerBg : theme.surfaceDialog
             border.color: root.transientLevel === "error" ? theme.dangerBorder : theme.surfaceDialogBorder
-            border.width: 1
-
-            transform: Translate {
-                y: transientBanner.shown ? 0 : -14
-                Behavior on y {
-                    NumberAnimation {
-                        duration: theme.animMedium
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: theme.curveEnter
-                    }
-                }
-            }
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: theme.animMedium
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: theme.curveStandard
-                }
-            }
-
-            RowLayout {
-                id: transientRow
-                anchors.fill: parent
-                anchors.margins: 12
-                spacing: 10
-
-                MaterialIcon {
-                    icon: root.transientLevel === "error" ? "error" : "info"
-                    size: 18
-                    color: root.transientLevel === "error" ? "#F06A78" : theme.accent
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.transientText
-                    textFormat: Text.PlainText
-                    color: theme.textPrimary
-                    font.family: theme.fontFamilyBody
-                    font.pixelSize: theme.sp(13)
-                    wrapMode: Text.WordWrap
-                }
-
-                Rectangle {
-                    width: 26
-                    height: 26
-                    radius: 13
-                    color: dismissTrMouse.containsMouse ? "#22FFFFFF" : "transparent"
-                    MaterialIcon {
-                        anchors.centerIn: parent
-                        icon: "close"
-                        size: 16
-                        color: theme.textSecondary
-                    }
-                    MouseArea {
-                        id: dismissTrMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.dismissTransient()
-                    }
-                }
-            }
+            onDismissClicked: root.dismissTransient()
         }
     }
 }

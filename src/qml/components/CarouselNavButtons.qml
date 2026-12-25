@@ -51,6 +51,13 @@ Item {
         }
     }
 
+    Connections {
+        target: root.targetList
+        function onMovementStarted() {
+            scrollAnim.stop();
+        }
+    }
+
     NumberAnimation {
         id: scrollAnim
         target: root.targetList

@@ -458,7 +458,7 @@ Item {
 
             Item {
                 visible: root.featuredSlides.length === 0
-                Layout.preferredHeight: 68
+                Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
             }
 
             ColumnLayout {
@@ -911,7 +911,7 @@ Item {
 
                 Item {
                     visible: root.featuredSlides.length === 0 || root.moviesFiltered
-                    Layout.preferredHeight: 68
+                    Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
                 }
 
                 Text {
@@ -1048,7 +1048,7 @@ Item {
 
                 Item {
                     visible: root.featuredSlides.length === 0 || root.showsFiltered
-                    Layout.preferredHeight: 68
+                    Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
                 }
 
                 Text {

@@ -1,6 +1,5 @@
 #include "core/AuthManager.h"
 #include "core/Config.h"
-#include "core/LibraryModels.h"
 #include "core/Log.h"
 #include "core/PlaybackCoordinator.h"
 #include "core/RelayClient.h"
@@ -39,9 +38,17 @@ namespace {
 bool isLightCliInvocation(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == QLatin1String("--")) {
+            break;
+        }
+        if (arg == QLatin1String("--config") || arg == QLatin1String("--log-file")) {
+            ++i;
+            continue;
+        }
         if (arg == QLatin1String("-h") || arg == QLatin1String("--help") ||
-            arg == QLatin1String("-v") || arg == QLatin1String("--version") ||
-            arg == QLatin1String("--ping") || arg == QLatin1String("--toggle-pause")) {
+            arg == QLatin1String("--help-all") || arg == QLatin1String("-v") ||
+            arg == QLatin1String("--version") || arg == QLatin1String("--ping") ||
+            arg == QLatin1String("--toggle-pause")) {
             return true;
         }
     }
@@ -52,6 +59,7 @@ int runLightCli(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("relay-qt"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setOrganizationName(QStringLiteral("relay"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Native Relay desktop client"));
@@ -138,9 +146,12 @@ int main(int argc, char *argv[]) {
 
     relay::ipc::SingleInstance ipc(cfgPath);
     if (!ipc.startServer()) {
-        QString ignored;
-        ipc.sendCommand(QStringLiteral("RAISE"), &ignored);
-        return 0;
+        QString reply;
+        if (ipc.sendCommand(QStringLiteral("RAISE"), &reply)) {
+            return 0;
+        }
+        std::cerr << "Failed to acquire single-instance IPC socket.\n";
+        return 1;
     }
 
     auto platform = relay::platform::createPlatformIntegration();
@@ -153,7 +164,14 @@ int main(int argc, char *argv[]) {
         QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("api-cache")));
 
     QObject::connect(&auth, &relay::core::AuthManager::openExternalUrlRequested,
-                     [](const QUrl &url) { QDesktopServices::openUrl(url); });
+                     [](const QUrl &url) {
+                         const QString scheme = url.scheme().toLower();
+                         if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+                             qCWarning(relayAuth) << "Blocked non-HTTP(S) external URL scheme:" << scheme;
+                             return;
+                         }
+                         QDesktopServices::openUrl(url);
+                     });
 
 #ifdef RELAY_HAS_LIBMPV
     Q_INIT_RESOURCE(relay_qml);
@@ -180,7 +198,6 @@ int main(int argc, char *argv[]) {
                             new relay::ui::ThumbImageProvider(appController.thumbnailCache()));
     engine.rootContext()->setContextProperty(QStringLiteral("ctxConfig"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("ctxAuth"), &auth);
-    engine.rootContext()->setContextProperty(QStringLiteral("ctxClient"), &client);
     engine.rootContext()->setContextProperty(QStringLiteral("ctxPlayback"), &playback);
     engine.rootContext()->setContextProperty(QStringLiteral("ctxMpv"), &mpvController);
     engine.rootContext()->setContextProperty(QStringLiteral("ctxApp"), &appController);

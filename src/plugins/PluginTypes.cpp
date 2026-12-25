@@ -3,7 +3,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 
 namespace relay::plugins {
 namespace {
@@ -52,12 +55,19 @@ QString resolveContainedPath(const QString &rootDir, const QString &relativePath
     const QString targetPath = canonicalizePath(joined);
     if (targetPath.isEmpty()) return {};
 
-    if (targetPath == base) return targetPath;
+    if (targetPath == base) return {};
     const QString prefix = base.endsWith(QLatin1Char('/')) ? base : (base + QLatin1Char('/'));
     if (targetPath.startsWith(prefix)) {
         return targetPath;
     }
     return {};
+}
+
+bool isValidPluginId(const QString &id) {
+    static const QRegularExpression kIdRe(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"));
+    if (!kIdRe.match(id).hasMatch()) return false;
+    if (id.contains(QStringLiteral(".."))) return false;
+    return true;
 }
 
 bool parsePluginManifest(const QString &pluginDir,
@@ -83,7 +93,6 @@ bool parsePluginManifest(const QString &pluginDir,
     m.id = obj.value(QStringLiteral("id")).toString().trimmed();
     m.name = obj.value(QStringLiteral("name")).toString().trimmed();
     m.version = obj.value(QStringLiteral("version")).toString(QStringLiteral("1.0.0")).trimmed();
-    m.apiVersion = obj.value(QStringLiteral("apiVersion")).toString(QStringLiteral("1.0")).trimmed();
     m.type = obj.value(QStringLiteral("type")).toString(QStringLiteral("extension")).trimmed();
     m.author = obj.value(QStringLiteral("author")).toString().trimmed();
     m.description = obj.value(QStringLiteral("description")).toString().trimmed();
@@ -93,6 +102,10 @@ bool parsePluginManifest(const QString &pluginDir,
 
     if (m.id.isEmpty() || m.name.isEmpty()) {
         if (errorOut) *errorOut = QStringLiteral("Manifest missing required 'id' or 'name' in %1").arg(manifestPath);
+        return false;
+    }
+    if (!isValidPluginId(m.id)) {
+        if (errorOut) *errorOut = QStringLiteral("Invalid plugin id '%1' in %2").arg(m.id, manifestPath);
         return false;
     }
     if (m.type != QLatin1String("theme") && m.type != QLatin1String("extension") &&
@@ -184,7 +197,6 @@ bool parsePluginManifest(const QString &pluginDir,
         for (const QJsonValue &av : sidecarObj.value(QStringLiteral("args")).toArray()) {
             if (av.isString()) m.sidecarArgs.append(av.toString());
         }
-        m.sidecarProtocol = sidecarObj.value(QStringLiteral("protocol")).toString(QStringLiteral("jsonrpc-stdio"));
     }
 
     *outManifest = std::move(m);

@@ -28,12 +28,13 @@ struct MpvRenderState final : public MpvRenderHost, public std::enable_shared_fr
     bool allowCreate = true;
     bool releaseDispatched = false;
     mpv_handle *boundMpv = nullptr;
+    mpv_handle *failedMpv = nullptr;
     mpv_render_context *renderCtx = nullptr;
 
     bool hasActiveRenderContext() const override;
     bool prepareForMpvDestroy() override;
     void resumeAfterMpvRecreate() override;
-    bool dispatchRelease(bool disallowCreate);
+    bool dispatchRelease(bool disallowCreate, QPointer<MpvController> notifyOverride = {});
 };
 
 class MpvItem : public QQuickFramebufferObject {
@@ -48,9 +49,6 @@ public:
 
     MpvController *controller() const { return controller_; }
     void setController(MpvController *controller);
-
-    std::shared_ptr<RenderCallbackGuard> callbackGuard() const { return guard_; }
-    std::shared_ptr<MpvRenderState> renderState() const { return state_; }
 
 signals:
     void controllerChanged();

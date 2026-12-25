@@ -48,12 +48,19 @@ Item {
         return chTitle;
     }
 
+    function formatSigned(val) {
+        var v = Math.round(val);
+        return v > 0 ? ("+" + v) : String(v);
+    }
+
     FileDialog {
         id: extSubDialog
         title: "Load External Subtitle"
         nameFilters: ["Subtitles (*.srt *.ass *.ssa *.vtt *.sub)", "All files (*)"]
         onAccepted: {
-            var p = selectedFile.toString().replace("file://", "");
+            var p = appController
+                    ? appController.localPathFromUrl(selectedFile)
+                    : decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""));
             if (p.length > 0 && player) player.addExternalSubtitle(p);
         }
     }
@@ -295,7 +302,7 @@ Item {
         anchors.topMargin: root.macTitlebarOverlay ? 78 : 56
         anchors.right: parent.right
         anchors.rightMargin: 20
-        width: Math.min(240, Math.max(170, root.width - 40))
+        width: Math.max(120, Math.min(240, root.width - 32))
         implicitHeight: burgerCol.implicitHeight + 16
         radius: 12
         color: "#E8141416"
@@ -558,7 +565,7 @@ Item {
         anchors.rightMargin: 24
         anchors.bottom: bottomDock.top
         anchors.bottomMargin: 8
-        width: Math.min(270, Math.max(180, root.width - 48))
+        width: Math.max(120, Math.min(270, root.width - 32))
         implicitHeight: Math.min(280, popCol.implicitHeight + 20)
         radius: 12
         color: "#E8141416"
@@ -625,7 +632,7 @@ Item {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            player.setSubtitleTrack(0);
+                            if (player) player.setSubtitleTrack(0);
                             root.activePopup = "";
                         }
                     }
@@ -671,11 +678,13 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                if (root.activePopup === "audio") {
-                                    player.setAudioTrack(modelData.id);
-                                } else {
-                                    player.setSubVisible(true);
-                                    player.setSubtitleTrack(modelData.id);
+                                if (player) {
+                                    if (root.activePopup === "audio") {
+                                        player.setAudioTrack(modelData.id);
+                                    } else {
+                                        player.setSubVisible(true);
+                                        player.setSubtitleTrack(modelData.id);
+                                    }
                                 }
                                 root.activePopup = "";
                             }
@@ -725,7 +734,7 @@ Item {
         anchors.rightMargin: 24
         anchors.bottom: bottomDock.top
         anchors.bottomMargin: 8
-        width: Math.min(316, Math.max(220, root.width - 48))
+        width: Math.max(120, Math.min(316, root.width - 32))
         implicitHeight: Math.min(
             Math.max(180, root.height - (root.macTitlebarOverlay ? 210 : 185)),
             settingsCol.implicitHeight + 24)
@@ -848,10 +857,7 @@ Item {
                     defaultValue: 0
                     bipolar: true
                     value: player ? player.brightness : 0
-                    displayText: {
-                        var v = Math.round(player ? player.brightness : 0);
-                        return v > 0 ? ("+" + v) : String(v);
-                    }
+                    displayText: root.formatSigned(player ? player.brightness : 0)
                     onMoved: function(v) {
                         root.userInteracted();
                         if (player) player.setBrightness(v);
@@ -867,10 +873,7 @@ Item {
                     defaultValue: 0
                     bipolar: true
                     value: player ? player.contrast : 0
-                    displayText: {
-                        var v = Math.round(player ? player.contrast : 0);
-                        return v > 0 ? ("+" + v) : String(v);
-                    }
+                    displayText: root.formatSigned(player ? player.contrast : 0)
                     onMoved: function(v) {
                         root.userInteracted();
                         if (player) player.setContrast(v);
@@ -886,10 +889,7 @@ Item {
                     defaultValue: 0
                     bipolar: true
                     value: player ? player.gamma : 0
-                    displayText: {
-                        var v = Math.round(player ? player.gamma : 0);
-                        return v > 0 ? ("+" + v) : String(v);
-                    }
+                    displayText: root.formatSigned(player ? player.gamma : 0)
                     onMoved: function(v) {
                         root.userInteracted();
                         if (player) player.setGamma(v);
@@ -905,10 +905,7 @@ Item {
                     defaultValue: 0
                     bipolar: true
                     value: player ? player.saturation : 0
-                    displayText: {
-                        var v = Math.round(player ? player.saturation : 0);
-                        return v > 0 ? ("+" + v) : String(v);
-                    }
+                    displayText: root.formatSigned(player ? player.saturation : 0)
                     onMoved: function(v) {
                         root.userInteracted();
                         if (player) player.setSaturation(v);
@@ -924,10 +921,7 @@ Item {
                     defaultValue: 0
                     bipolar: true
                     value: player ? player.hue : 0
-                    displayText: {
-                        var v = Math.round(player ? player.hue : 0);
-                        return v > 0 ? ("+" + v) : String(v);
-                    }
+                    displayText: root.formatSigned(player ? player.hue : 0)
                     onMoved: function(v) {
                         root.userInteracted();
                         if (player) player.setHue(v);
@@ -1031,9 +1025,12 @@ Item {
 
         RowLayout {
             id: nextEpRow
-            anchors.centerIn: parent
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
             spacing: 8
             Text {
+                Layout.fillWidth: true
                 text: "Next: " + root.nextEpisodeLabel
                 textFormat: Text.PlainText
                 color: theme.primaryCtaFg
@@ -1217,6 +1214,7 @@ Item {
                     id: seekMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    preventStealing: true
                     cursorShape: Qt.PointingHandCursor
                     onPressed: function(mouse) {
                         root.userInteracted();
@@ -1230,9 +1228,12 @@ Item {
                         }
                     }
                     onReleased: {
-                        if (root.scrubbing && seekArea.durationSec > 0) {
+                        if (root.scrubbing && seekArea.durationSec > 0 && player) {
                             player.seek(root.scrubRatio * seekArea.durationSec);
                         }
+                        root.scrubbing = false;
+                    }
+                    onCanceled: {
                         root.scrubbing = false;
                     }
                 }
@@ -1366,7 +1367,7 @@ Item {
 
                         Rectangle {
                             height: parent.height
-                            width: player ? parent.width * Math.min(1.0, player.volume / 100.0) : parent.width
+                            width: player ? parent.width * Math.max(0.0, Math.min(1.0, player.volume / 150.0)) : (parent.width * (100.0 / 150.0))
                             radius: 1.5
                             color: theme.osdAccent
                         }
@@ -1374,14 +1375,15 @@ Item {
 
                     MouseArea {
                         anchors.fill: parent
+                        preventStealing: true
                         cursorShape: Qt.PointingHandCursor
                         onPressed: function(mouse) {
                             root.userInteracted();
-                            if (player) player.setVolume(Math.max(0, Math.min(100, (mouse.x / width) * 100)));
+                            if (player) player.setVolume(Math.max(0, Math.min(150, (mouse.x / Math.max(1, width)) * 150)));
                         }
                         onPositionChanged: function(mouse) {
                             if (pressed && player) {
-                                player.setVolume(Math.max(0, Math.min(100, (mouse.x / width) * 100)));
+                                player.setVolume(Math.max(0, Math.min(150, (mouse.x / Math.max(1, width)) * 150)));
                             }
                         }
                     }

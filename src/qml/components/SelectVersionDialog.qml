@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-Item {
+FocusScope {
     id: root
     required property var theme
     property bool open: false
@@ -29,8 +29,22 @@ Item {
     onOpenChanged: {
         if (open) {
             selectedIndex = 0;
+            versionFlick.contentY = 0;
             forceActiveFocus();
         }
+    }
+
+    Keys.onTabPressed: function(event) {
+        if (!root.open) return;
+        event.accepted = true;
+        if (closeBtn.activeFocus) root.forceActiveFocus();
+        else closeBtn.forceActiveFocus();
+    }
+    Keys.onBacktabPressed: function(event) {
+        if (!root.open) return;
+        event.accepted = true;
+        if (closeBtn.activeFocus) root.forceActiveFocus();
+        else closeBtn.forceActiveFocus();
     }
 
     Keys.onPressed: function(event) {
@@ -145,6 +159,7 @@ Item {
                 }
 
                 Rectangle {
+                    id: closeBtn
                     width: 32
                     height: 32
                     radius: 16

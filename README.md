@@ -7,7 +7,7 @@ Native cross-platform desktop client for **Relay** targeting **macOS** and **Lin
 ## Features
 
 - **Library Browser & Player:** Browse Continue Watching, Movies (with multi-version picker), TV Shows/Seasons/Episodes, and Other files via Bearer auth (OAuth 2.0 PKCE loopback or MCP API Key).
-- **Embedded `libmpv` + Customizable QML OSD:** OpenGL `QQuickFramebufferObject` rendering with a themeable QML OSD, chapter markers, audio/subtitle/speed menus, screenshot capture, and 40s next-episode prefetch.
+- **Embedded `libmpv` + Customizable QML OSD:** OpenGL `QQuickFramebufferObject` rendering with a themeable QML OSD, chapter markers, audio/subtitle menus, a Settings popover (speed, video adjustments, subtitle position, and audio/subtitle delay sliders), screenshot capture, and 40s next-episode prefetch.
 - **`mpv` Config Support:** Use built-in defaults, `~/.config/mpv/mpv.conf`, or a custom `mpv.conf` file with automatic safety filtering of embedded-conflicting directives and live effective-config inspection.
 - **Extensible Plugin & Theme System:** Zero-compile Theme & QML/JS Extension plugins plus optional JSON-RPC stdio sidecars, per-plugin Config Panel settings (`settingsSchema` + custom `settingsQml`), player sidebars, and built-in toggleable **Syncplay** watch parties.
 

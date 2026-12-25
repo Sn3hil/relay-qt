@@ -8,6 +8,15 @@ ColumnLayout {
     property var schema: []
     property var pluginApi: null
     property var pluginManager: null
+    property var appController: null
+
+    function localPath(url) {
+        if (appController) return appController.localPathFromUrl(url);
+        var s = url.toString();
+        if (s.indexOf("file://") === 0) s = decodeURIComponent(s.slice(7));
+        if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
+        return s;
+    }
 
     spacing: 12
 
@@ -36,22 +45,26 @@ ColumnLayout {
                 }
             }
 
-            FileDialog {
-                id: fileDlg
-                title: "Select " + (modelData.label || fieldKey)
-                nameFilters: modelData.filters || ["All files (*)"]
-                onAccepted: {
-                    var p = selectedFile.toString().replace("file://", "");
-                    if (pluginApi) pluginApi.settings.set(fieldKey, p);
+            Loader {
+                id: fileDlgLoader
+                active: fieldType === "file"
+                sourceComponent: FileDialog {
+                    title: "Select " + (modelData.label || fieldKey)
+                    nameFilters: modelData.filters || ["All files (*)"]
+                    onAccepted: {
+                        if (pluginApi) pluginApi.settings.set(fieldKey, root.localPath(selectedFile));
+                    }
                 }
             }
 
-            FolderDialog {
-                id: dirDlg
-                title: "Select " + (modelData.label || fieldKey)
-                onAccepted: {
-                    var p = selectedFolder.toString().replace("file://", "");
-                    if (pluginApi) pluginApi.settings.set(fieldKey, p);
+            Loader {
+                id: dirDlgLoader
+                active: fieldType === "directory"
+                sourceComponent: FolderDialog {
+                    title: "Select " + (modelData.label || fieldKey)
+                    onAccepted: {
+                        if (pluginApi) pluginApi.settings.set(fieldKey, root.localPath(selectedFolder));
+                    }
                 }
             }
 
@@ -203,7 +216,8 @@ ColumnLayout {
                                 if (!pluginApi) return;
                                 var step = Number(modelData.step || 1);
                                 var minV = modelData.min !== undefined ? Number(modelData.min) : -999999;
-                                var next = Math.max(minV, Number(fieldItem.currentValue || 0) - step);
+                                var maxV = modelData.max !== undefined ? Number(modelData.max) : 999999;
+                                var next = Math.max(minV, Math.min(maxV, Number(fieldItem.currentValue || 0) - step));
                                 if (fieldType === "int") next = Math.round(next);
                                 pluginApi.settings.set(fieldKey, next);
                             }
@@ -223,15 +237,22 @@ ColumnLayout {
                             verticalAlignment: TextInput.AlignVCenter
                             color: theme.textPrimary
                             font.pixelSize: 13
-                            text: fieldItem.currentValue !== undefined ? String(fieldItem.currentValue) : "0"
+                            text: (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
+                                  ? String(fieldItem.currentValue) : "0"
                             onEditingFinished: {
                                 if (!pluginApi) return;
                                 var parsed = Number(text);
-                                if (isNaN(parsed)) return;
+                                var fallback = (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
+                                               ? String(fieldItem.currentValue) : "0";
+                                if (isNaN(parsed)) {
+                                    text = fallback;
+                                    return;
+                                }
                                 if (modelData.min !== undefined) parsed = Math.max(Number(modelData.min), parsed);
                                 if (modelData.max !== undefined) parsed = Math.min(Number(modelData.max), parsed);
                                 if (fieldType === "int") parsed = Math.round(parsed);
                                 pluginApi.settings.set(fieldKey, parsed);
+                                text = String(parsed);
                             }
                         }
                     }
@@ -248,8 +269,9 @@ ColumnLayout {
                             onClicked: {
                                 if (!pluginApi) return;
                                 var step = Number(modelData.step || 1);
+                                var minV = modelData.min !== undefined ? Number(modelData.min) : -999999;
                                 var maxV = modelData.max !== undefined ? Number(modelData.max) : 999999;
-                                var next = Math.min(maxV, Number(fieldItem.currentValue || 0) + step);
+                                var next = Math.max(minV, Math.min(maxV, Number(fieldItem.currentValue || 0) + step));
                                 if (fieldType === "int") next = Math.round(next);
                                 pluginApi.settings.set(fieldKey, next);
                             }
@@ -301,8 +323,8 @@ ColumnLayout {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                if (fieldType === "file") fileDlg.open();
-                                else dirDlg.open();
+                                if (fieldType === "file" && fileDlgLoader.item) fileDlgLoader.item.open();
+                                else if (dirDlgLoader.item) dirDlgLoader.item.open();
                             }
                         }
                     }
@@ -314,12 +336,15 @@ ColumnLayout {
                     spacing: 6
 
                     Rectangle {
+                        id: selectTrigger
                         Layout.fillWidth: true
                         height: 38
                         radius: 10
                         color: theme.surfaceElevated
                         border.color: fieldItem.selectOpen ? theme.surfaceBorderStrong : theme.surfaceBorder
                         border.width: 1
+                        activeFocusOnTab: fieldType === "select"
+                        onActiveFocusChanged: if (!activeFocus) fieldItem.selectOpen = false
 
                         Text {
                             anchors.left: parent.left
@@ -340,7 +365,10 @@ ColumnLayout {
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: fieldItem.selectOpen = !fieldItem.selectOpen
+                            onClicked: {
+                                fieldItem.selectOpen = !fieldItem.selectOpen;
+                                if (fieldItem.selectOpen) selectTrigger.forceActiveFocus();
+                            }
                         }
                     }
 
@@ -407,6 +435,7 @@ ColumnLayout {
 
                     Rectangle {
                         id: keyRecBox
+                        readonly property bool isKeyRecorder: fieldItem.recordingKey
                         implicitWidth: Math.max(150, keyLbl.implicitWidth + 28)
                         height: 36
                         radius: 10
@@ -414,6 +443,7 @@ ColumnLayout {
                         border.color: fieldItem.recordingKey ? theme.accent : theme.surfaceBorder
                         border.width: 1
                         focus: fieldItem.recordingKey
+                        onActiveFocusChanged: if (!activeFocus) fieldItem.recordingKey = false
 
                         Text {
                             id: keyLbl

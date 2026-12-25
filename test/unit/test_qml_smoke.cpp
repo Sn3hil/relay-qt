@@ -107,7 +107,6 @@ private slots:
 
         engine.rootContext()->setContextProperty(QStringLiteral("ctxConfig"), &config);
         engine.rootContext()->setContextProperty(QStringLiteral("ctxAuth"), &auth);
-        engine.rootContext()->setContextProperty(QStringLiteral("ctxClient"), &client);
         engine.rootContext()->setContextProperty(QStringLiteral("ctxPlayback"), &playback);
         engine.rootContext()->setContextProperty(QStringLiteral("ctxMpv"), &mpvController);
         engine.rootContext()->setContextProperty(QStringLiteral("ctxApp"), &appController);
@@ -689,6 +688,8 @@ Window {
         const QString poster23Uri = appController.thumbnailSource(
             QStringLiteral("https://image.tmdb.org/t/p/w500/p.jpg"), 18.0, 178, 267);
         QVERIFY(poster23Uri.startsWith(QStringLiteral("image://thumb/r=36.0,w=356,h=534/")));
+        QCOMPARE(AppController::localPathFromUrl(QUrl(QStringLiteral("file:///tmp/My%20Subs/ep%201.srt"))),
+                 QStringLiteral("/tmp/My Subs/ep 1.srt"));
 
         delete browseWin;
         delete themeObj;

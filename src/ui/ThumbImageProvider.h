@@ -5,6 +5,8 @@
 #include <QImage>
 #include <QImageReader>
 #include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -16,7 +18,9 @@
 #include <QThreadPool>
 #include <QUrl>
 
+#include <algorithm>
 #include <atomic>
+#include <memory>
 
 namespace relay::ui {
 
@@ -27,13 +31,16 @@ public:
                        const QSize &requestedSize,
                        double cornerRadiusPx = 0.0,
                        const QSize &roundedTargetSize = {})
-        : cache_(cache)
+        : cache_(std::move(cache))
         , url_(url)
         , requestedSize_(requestedSize)
         , cornerRadiusPx_(cornerRadiusPx)
-        , roundedTargetSize_(roundedTargetSize) {
+        , roundedTargetSize_(roundedTargetSize)
+        , state_(std::make_shared<SharedState>()) {
+        state_->owner = this;
+
         if (!url_.isValid()) {
-            finishWithError(QStringLiteral("Invalid thumbnail request"));
+            scheduleError(QStringLiteral("Invalid thumbnail request"));
             return;
         }
 
@@ -43,7 +50,7 @@ public:
         }
 
         if (!cache_) {
-            finishWithError(QStringLiteral("Thumbnail cache unavailable"));
+            scheduleError(QStringLiteral("Thumbnail cache unavailable"));
             return;
         }
 
@@ -54,16 +61,19 @@ public:
         }
 
         requestId_ = cache_->nextRequestId();
-        connect(cache_, &relay::core::ThumbnailCache::thumbnailReady, this,
-                [this](quint64 reqId, bool ok, const QString &localPath, const QString &err) {
-                    if (reqId != requestId_ || canceled_.load()) return;
-                    if (!ok || localPath.isEmpty()) {
-                        finishWithError(err);
-                        return;
-                    }
-                    decodeLocalFile(localPath);
-                },
-                Qt::QueuedConnection);
+        cacheConn_ = connect(
+            cache_, &relay::core::ThumbnailCache::thumbnailReady, this,
+            [this](quint64 reqId, bool ok, const QString &localPath, const QString &err) {
+                if (reqId != requestId_) return;
+                disconnect(cacheConn_);
+                if (state_->canceled.load()) return;
+                if (!ok || localPath.isEmpty()) {
+                    finishWithError(err);
+                    return;
+                }
+                decodeLocalFile(localPath);
+            },
+            Qt::QueuedConnection);
 
         QMetaObject::invokeMethod(
             cache_,
@@ -73,14 +83,25 @@ public:
             Qt::QueuedConnection);
     }
 
+    ~ThumbImageResponse() override {
+        state_->canceled.store(true);
+        disconnect(cacheConn_);
+        QMutexLocker locker(&state_->mutex);
+        state_->owner = nullptr;
+    }
+
     QQuickTextureFactory *textureFactory() const override {
         return !image_.isNull() ? QQuickTextureFactory::textureFactoryForImage(image_) : nullptr;
     }
 
-    QString errorString() const override { return errorString_; }
+    QString errorString() const override {
+        QMutexLocker locker(&state_->mutex);
+        return state_->errorString;
+    }
 
     void cancel() override {
-        if (canceled_.exchange(true)) return;
+        if (state_->canceled.exchange(true)) return;
+        disconnect(cacheConn_);
         if (cache_ && requestId_ > 0) {
             QMetaObject::invokeMethod(
                 cache_,
@@ -89,9 +110,12 @@ public:
                 },
                 Qt::QueuedConnection);
         }
-        // Only emit finished() here when no QThreadPool runnable owns completion;
-        // if decoding is already running, let its queued completion emit finished().
-        if (!decodingInPool_) {
+        bool started = false;
+        {
+            QMutexLocker locker(&state_->mutex);
+            started = state_->decodingInPool;
+        }
+        if (!started) {
             finishWithError(QStringLiteral("Canceled"));
         }
     }
@@ -122,27 +146,78 @@ public:
     }
 
 private:
+    struct SharedState {
+        QMutex mutex;
+        ThumbImageResponse *owner = nullptr;
+        bool decodingInPool = false;
+        QString errorString;
+        std::atomic<bool> canceled{false};
+        std::atomic<bool> finishedEmitted{false};
+    };
+
+    // Defer finished() out of the constructor so Qt Quick connects its slot first.
+    void scheduleError(const QString &err) {
+        auto state = state_;
+        QMetaObject::invokeMethod(
+            this,
+            [state, err]() {
+                QMutexLocker locker(&state->mutex);
+                if (!state->owner || state->finishedEmitted.exchange(true)) return;
+                state->errorString = err;
+                ThumbImageResponse *owner = state->owner;
+                locker.unlock();
+                emit owner->finished();
+            },
+            Qt::QueuedConnection);
+    }
+
     void finishWithError(const QString &err) {
-        if (finishedEmitted_.exchange(true)) return;
-        errorString_ = err;
+        if (state_->finishedEmitted.exchange(true)) return;
+        {
+            QMutexLocker locker(&state_->mutex);
+            state_->errorString = err;
+        }
         emit finished();
     }
 
     void decodeLocalFile(const QString &localPath) {
-        decodingInPool_ = true;
+        {
+            QMutexLocker locker(&state_->mutex);
+            if (state_->canceled.load()) {
+                locker.unlock();
+                finishWithError(QStringLiteral("Canceled"));
+                return;
+            }
+            state_->decodingInPool = true;
+        }
+
         QSize targetSize = requestedSize_;
         if ((!targetSize.isValid() || targetSize.isEmpty()) && roundedTargetSize_.isValid()) {
             targetSize = roundedTargetSize_;
         }
         const QSize roundSize = roundedTargetSize_;
         const double radius = cornerRadiusPx_;
+        auto state = state_;
 
-        auto *task = QRunnable::create([this, localPath, targetSize, roundSize, radius]() {
-            if (canceled_.load()) {
+        auto *task = QRunnable::create([state, localPath, targetSize, roundSize, radius]() {
+            auto deliver = [&state](QImage img, const QString &err, bool canceled) {
+                QMutexLocker locker(&state->mutex);
+                if (!state->owner || state->finishedEmitted.exchange(true)) return;
+                state->errorString = canceled ? QStringLiteral("Canceled") : err;
+                ThumbImageResponse *owner = state->owner;
                 QMetaObject::invokeMethod(
-                    this,
-                    [this]() { finishWithError(QStringLiteral("Canceled")); },
+                    owner,
+                    [state, owner, img = std::move(img), canceled]() mutable {
+                        if (!canceled) {
+                            owner->image_ = std::move(img);
+                        }
+                        emit owner->finished();
+                    },
                     Qt::QueuedConnection);
+            };
+
+            if (state->canceled.load()) {
+                deliver({}, {}, true);
                 return;
             }
 
@@ -166,34 +241,20 @@ private:
                 decoded = renderRoundedCrop(decoded, roundSize, radius);
             }
 
-            QMetaObject::invokeMethod(
-                this,
-                [this, decoded = std::move(decoded), readErr]() mutable {
-                    if (canceled_.load()) {
-                        finishWithError(QStringLiteral("Canceled"));
-                        return;
-                    }
-                    if (finishedEmitted_.exchange(true)) return;
-                    image_ = std::move(decoded);
-                    errorString_ = readErr;
-                    emit finished();
-                },
-                Qt::QueuedConnection);
+            deliver(std::move(decoded), readErr, state->canceled.load());
         });
         QThreadPool::globalInstance()->start(task);
     }
 
     QPointer<relay::core::ThumbnailCache> cache_;
+    QMetaObject::Connection cacheConn_;
     QUrl url_;
     QSize requestedSize_;
     double cornerRadiusPx_ = 0.0;
     QSize roundedTargetSize_;
     quint64 requestId_ = 0;
-    bool decodingInPool_ = false;
     QImage image_;
-    QString errorString_;
-    std::atomic<bool> canceled_{false};
-    std::atomic<bool> finishedEmitted_{false};
+    std::shared_ptr<SharedState> state_;
 };
 
 class ThumbImageProvider final : public QQuickAsyncImageProvider {
@@ -211,15 +272,23 @@ public:
         const QRegularExpressionMatch m = kPrefix.match(id);
         if (m.hasMatch()) {
             radiusPx = m.captured(1).toDouble();
-            roundedSize = QSize(m.captured(2).toInt(), m.captured(3).toInt());
+            const int w = std::clamp(m.captured(2).toInt(), 1, 4096);
+            const int h = std::clamp(m.captured(3).toInt(), 1, 4096);
+            roundedSize = QSize(w, h);
             encodedUrl = m.captured(4);
         }
 
         const QUrl url(QUrl::fromPercentEncoding(encodedUrl.toUtf8()));
-        return new ThumbImageResponse(cache_, url, requestedSize, radiusPx, roundedSize);
+        QPointer<relay::core::ThumbnailCache> cacheCopy;
+        {
+            QMutexLocker locker(&cacheMutex_);
+            cacheCopy = cache_;
+        }
+        return new ThumbImageResponse(cacheCopy, url, requestedSize, radiusPx, roundedSize);
     }
 
 private:
+    QMutex cacheMutex_;
     QPointer<relay::core::ThumbnailCache> cache_;
 };
 

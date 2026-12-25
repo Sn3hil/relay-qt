@@ -4,20 +4,31 @@
 #include <QUrl>
 
 namespace relay::plugins {
+namespace {
+
+QVariantMap mergeTokens(const QVariantMap &overrides) {
+    QVariantMap merged = ThemeManager::defaultNoirTokens();
+    for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it) {
+        merged.insert(it.key(), it.value());
+    }
+    return merged;
+}
+
+}
 
 ThemeManager::ThemeManager(relay::core::Config *config, QObject *parent)
     : QObject(parent)
     , config_(config) {
     if (config_) {
-        activeThemeId_ = config_->themeId();
+        desiredThemeId_ = config_->themeId();
         connect(config_, &relay::core::Config::themeIdChanged, this, [this]() {
-            if (activeThemeId_ != config_->themeId()) {
-                activeThemeId_ = config_->themeId();
+            if (desiredThemeId_ != config_->themeId()) {
+                desiredThemeId_ = config_->themeId();
                 rebuildActiveTheme();
             }
         });
     }
-    setThemePlugins({});
+    resolvedTokens_ = defaultNoirTokens();
 }
 
 QVariantMap ThemeManager::defaultNoirTokens() {
@@ -34,7 +45,7 @@ QVariantMap ThemeManager::defaultNoirTokens() {
         {QStringLiteral("navActivePill"), QStringLiteral("#030303")},
         {QStringLiteral("navActiveText"), QStringLiteral("#FFFFFF")},
         {QStringLiteral("navInactiveText"), QStringLiteral("#030303")},
-        {QStringLiteral("modalScrim"), QStringLiteral("#0000009E")},
+        {QStringLiteral("modalScrim"), QStringLiteral("#9E000000")},
         {QStringLiteral("primaryCtaBg"), QStringLiteral("#FFFFFF")},
         {QStringLiteral("primaryCtaFg"), QStringLiteral("#000000")},
         {QStringLiteral("accent"), QStringLiteral("#FFFFFF")},
@@ -45,7 +56,6 @@ QVariantMap ThemeManager::defaultNoirTokens() {
         {QStringLiteral("cardBorder"), QStringLiteral("#878787")},
         {QStringLiteral("cardSelectedBorder"), QStringLiteral("#FFFFFF")},
         {QStringLiteral("osdBg"), QStringLiteral("#CC141416")},
-        {QStringLiteral("osdBorder"), QStringLiteral("#363639")},
         {QStringLiteral("osdText"), QStringLiteral("#FFFFFF")},
         {QStringLiteral("osdAccent"), QStringLiteral("#FFFFFF")},
         {QStringLiteral("dangerBg"), QStringLiteral("#2E1518")},
@@ -53,7 +63,6 @@ QVariantMap ThemeManager::defaultNoirTokens() {
         {QStringLiteral("warningBg"), QStringLiteral("#2C2210")},
         {QStringLiteral("warningBorder"), QStringLiteral("#8B6926")},
         {QStringLiteral("fontFamilyBody"), QStringLiteral("Manrope")},
-        {QStringLiteral("fontFamilyHeading"), QStringLiteral("Manrope")},
         {QStringLiteral("radiusPoster"), 18},
         {QStringLiteral("radiusCard"), 20},
         {QStringLiteral("radiusDialog"), 20},
@@ -81,10 +90,7 @@ void ThemeManager::setThemePlugins(const QList<PluginManifest> &themeManifests) 
     });
 
     for (const auto &m : themePlugins_) {
-        QVariantMap merged = defaultNoirTokens();
-        for (auto it = m.themeTokens.constBegin(); it != m.themeTokens.constEnd(); ++it) {
-            merged.insert(it.key(), it.value());
-        }
+        const QVariantMap merged = mergeTokens(m.themeTokens);
         availableThemes_.append(QVariantMap{
             {QStringLiteral("id"), m.id},
             {QStringLiteral("name"), m.name},
@@ -104,8 +110,18 @@ void ThemeManager::setThemePlugins(const QList<PluginManifest> &themeManifests) 
 }
 
 void ThemeManager::selectTheme(const QString &themeId) {
-    if (themeId.isEmpty() || activeThemeId_ == themeId) return;
-    activeThemeId_ = themeId;
+    if (themeId.isEmpty() || desiredThemeId_ == themeId) return;
+    if (themeId != QLatin1String("relay-noir")) {
+        bool exists = false;
+        for (const auto &m : themePlugins_) {
+            if (m.id == themeId) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) return;
+    }
+    desiredThemeId_ = themeId;
     if (config_) {
         config_->setThemeId(themeId);
     }
@@ -115,26 +131,21 @@ void ThemeManager::selectTheme(const QString &themeId) {
 void ThemeManager::rebuildActiveTheme() {
     resolvedTokens_ = defaultNoirTokens();
     customOsdUrl_.clear();
+    activeThemeId_ = QStringLiteral("relay-noir");
 
-    if (activeThemeId_ != QLatin1String("relay-noir")) {
-        bool found = false;
+    if (desiredThemeId_ != QLatin1String("relay-noir")) {
         for (const auto &m : themePlugins_) {
-            if (m.id == activeThemeId_) {
-                found = true;
-                for (auto it = m.themeTokens.constBegin(); it != m.themeTokens.constEnd(); ++it) {
-                    resolvedTokens_.insert(it.key(), it.value());
-                }
+            if (m.id == desiredThemeId_) {
+                activeThemeId_ = m.id;
+                resolvedTokens_ = mergeTokens(m.themeTokens);
                 if (!m.themeOsdQmlRelPath.isEmpty()) {
                     const QString abs = resolveContainedPath(m.rootDir, m.themeOsdQmlRelPath);
-                    if (!abs.isEmpty() && QFileInfo::exists(abs)) {
+                    if (!abs.isEmpty() && QFileInfo(abs).isFile()) {
                         customOsdUrl_ = QUrl::fromLocalFile(abs).toString();
                     }
                 }
                 break;
             }
-        }
-        if (!found) {
-            activeThemeId_ = QStringLiteral("relay-noir");
         }
     }
 

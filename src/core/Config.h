@@ -46,7 +46,6 @@ public:
 
     bool load();
     bool save() const;
-    QString configFilePath() const { return configFilePath_; }
 
     QString serverUrl() const { return serverUrl_; }
     void setServerUrl(const QString &url);
@@ -90,21 +89,17 @@ public:
     void setPluginEnabled(const QString &pluginId, bool enabled);
 
     QJsonObject pluginSettings(const QString &pluginId) const;
-    void setPluginSettings(const QString &pluginId, const QJsonObject &settings);
     void setPluginSettingValue(const QString &pluginId, const QString &key, const QJsonValue &value);
 
 signals:
     void serverUrlChanged();
-    void authMethodChanged();
     void themeIdChanged();
     void uiScaleChanged();
     void mpvConfigChanged();
-    void pluginEnabledChanged(const QString &pluginId, bool enabled);
-    void pluginSettingsChanged(const QString &pluginId);
 
 private:
     QString configFilePath_;
-    QString serverUrl_ = QStringLiteral("http://localhost:9069");
+    QString serverUrl_ = QStringLiteral("https://relay.kshiyo.dpdns.org");
     AuthMethod authMethod_ = AuthMethod::None;
     QString themeId_ = QStringLiteral("relay-noir");
     double uiScale_ = 1.0;

@@ -7,6 +7,7 @@
 #include <QJsonValue>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QSaveFile>
 #include <QUrl>
 
@@ -43,7 +44,8 @@ QVariant PluginSettingsProxy::defaultForKey(const QString &key) const {
 }
 
 QVariant PluginSettingsProxy::get(const QString &key) const {
-    if (isSecretKey(key) && secrets_) {
+    if (isSecretKey(key)) {
+        if (!secrets_) return defaultForKey(key);
         const QString secretKey = QStringLiteral("plugin:%1:%2").arg(manifest_.id, key);
         if (const auto s = secrets_->readSecret(secretKey)) {
             return *s;
@@ -61,15 +63,15 @@ QVariant PluginSettingsProxy::get(const QString &key) const {
 }
 
 void PluginSettingsProxy::set(const QString &key, const QVariant &value) {
-    if (isSecretKey(key) && secrets_) {
+    if (isSecretKey(key)) {
+        if (!secrets_) return;
         const QString secretKey = QStringLiteral("plugin:%1:%2").arg(manifest_.id, key);
         const QString secretVal = value.toString();
-        if (secretVal.isEmpty()) {
-            secrets_->deleteSecret(secretKey);
-        } else {
-            secrets_->writeSecret(secretKey, secretVal);
+        const bool ok = secretVal.isEmpty() ? secrets_->deleteSecret(secretKey)
+                                            : secrets_->writeSecret(secretKey, secretVal);
+        if (ok) {
+            emit changed(key, value);
         }
-        emit changed(key, value);
         return;
     }
 
@@ -230,26 +232,39 @@ PluginStorageProxy::PluginStorageProxy(const PluginManifest &manifest,
     , dataDir_(std::move(dataDir))
     , settings_(settings) {}
 
-QString PluginStorageProxy::resolveRoot(const QString &baseDirSettingKey) const {
+bool PluginStorageProxy::isDirectorySettingKey(const QString &key) const {
+    for (const QVariant &v : manifest_.settingsSchema) {
+        const QVariantMap field = v.toMap();
+        if (field.value(QStringLiteral("key")).toString() == key &&
+            field.value(QStringLiteral("type")).toString() == QLatin1String("directory")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString PluginStorageProxy::resolveRoot(const QString &baseDirSettingKey, bool createDirs) const {
     if (!baseDirSettingKey.isEmpty() && manifest_.permissions.contains(QStringLiteral("storage.userDir")) &&
-        settings_) {
+        isDirectorySettingKey(baseDirSettingKey) && settings_) {
         const QString userDir = settings_->get(baseDirSettingKey).toString().trimmed();
         if (!userDir.isEmpty()) {
-            QDir().mkpath(userDir);
+            if (createDirs) QDir().mkpath(userDir);
             return userDir;
         }
     }
-    QDir().mkpath(dataDir_);
+    if (createDirs) QDir().mkpath(dataDir_);
     return dataDir_;
 }
 
-QString PluginStorageProxy::resolveTarget(const QString &relativePath, const QString &baseDirSettingKey) const {
+QString PluginStorageProxy::resolveTarget(const QString &relativePath,
+                                          const QString &baseDirSettingKey,
+                                          bool createDirs) const {
     if (!manifest_.permissions.contains(QStringLiteral("storage"))) return {};
-    return resolveContainedPath(resolveRoot(baseDirSettingKey), relativePath);
+    return resolveContainedPath(resolveRoot(baseDirSettingKey, createDirs), relativePath);
 }
 
 QVariant PluginStorageProxy::readJson(const QString &relativePath, const QString &baseDirSettingKey) const {
-    const QString target = resolveTarget(relativePath, baseDirSettingKey);
+    const QString target = resolveTarget(relativePath, baseDirSettingKey, false);
     if (target.isEmpty()) return {};
 
     QFile f(target);
@@ -262,34 +277,40 @@ QVariant PluginStorageProxy::readJson(const QString &relativePath, const QString
 bool PluginStorageProxy::writeJson(const QString &relativePath,
                                    const QVariant &value,
                                    const QString &baseDirSettingKey) {
-    const QString target = resolveTarget(relativePath, baseDirSettingKey);
+    const QJsonDocument doc = QJsonDocument::fromVariant(value);
+    if (doc.isNull()) return false;
+
+    const QString target = resolveTarget(relativePath, baseDirSettingKey, true);
     if (target.isEmpty()) return false;
 
     const QFileInfo fi(target);
     if (!QDir().mkpath(fi.absolutePath())) return false;
 
-    const QJsonDocument doc = QJsonDocument::fromVariant(value);
+    const QByteArray bytes = doc.toJson(QJsonDocument::Indented);
     QSaveFile out(target);
     if (!out.open(QIODevice::WriteOnly)) return false;
-    out.write(doc.toJson(QJsonDocument::Indented));
+    if (out.write(bytes) != bytes.size()) {
+        out.cancelWriting();
+        return false;
+    }
     return out.commit();
 }
 
 bool PluginStorageProxy::exists(const QString &relativePath, const QString &baseDirSettingKey) const {
-    const QString target = resolveTarget(relativePath, baseDirSettingKey);
+    const QString target = resolveTarget(relativePath, baseDirSettingKey, false);
     return !target.isEmpty() && QFileInfo::exists(target);
 }
 
 QStringList PluginStorageProxy::listFiles(const QString &relativeDir, const QString &baseDirSettingKey) const {
     if (!manifest_.permissions.contains(QStringLiteral("storage"))) return {};
-    const QString root = resolveRoot(baseDirSettingKey);
+    const QString root = resolveRoot(baseDirSettingKey, false);
     const QString dirPath = relativeDir.isEmpty() ? root : resolveContainedPath(root, relativeDir);
     if (dirPath.isEmpty()) return {};
     return QDir(dirPath).entryList(QDir::Files | QDir::NoDotAndDotDot);
 }
 
 QString PluginStorageProxy::resolveFileUrl(const QString &relativePath, const QString &baseDirSettingKey) const {
-    const QString target = resolveTarget(relativePath, baseDirSettingKey);
+    const QString target = resolveTarget(relativePath, baseDirSettingKey, false);
     if (target.isEmpty()) return {};
     return QUrl::fromLocalFile(target).toString();
 }
@@ -332,18 +353,26 @@ void PluginHttpProxy::request(const QVariantMap &options, const QJSValue &callba
     }
 
     QNetworkRequest req(url);
+    req.setTransferTimeout(15000);
     const QVariantMap headers = options.value(QStringLiteral("headers")).toMap();
     for (auto it = headers.constBegin(); it != headers.constEnd(); ++it) {
         req.setRawHeader(it.key().toUtf8(), it.value().toString().toUtf8());
     }
 
     const QByteArray method = options.value(QStringLiteral("method"), QStringLiteral("GET")).toString().toUpper().toUtf8();
-    const QByteArray body = options.value(QStringLiteral("body")).toString().toUtf8();
+    const QVariant rawBody = options.value(QStringLiteral("body"));
+    QByteArray body;
+    if (rawBody.typeId() == QMetaType::QVariantMap || rawBody.typeId() == QMetaType::QVariantList) {
+        body = QJsonDocument::fromVariant(rawBody).toJson(QJsonDocument::Compact);
+    } else if (rawBody.isValid() && !rawBody.isNull()) {
+        body = rawBody.toString().toUtf8();
+    }
     QNetworkReply *reply = nam_->sendCustomRequest(req, method, body);
 
-    connect(reply, &QNetworkReply::finished, this, [reply, cb]() mutable {
+    QPointer<PluginHttpProxy> self(this);
+    connect(reply, &QNetworkReply::finished, reply, [reply, self, cb]() mutable {
         reply->deleteLater();
-        if (!cb.isCallable()) return;
+        if (!self || !cb.isCallable()) return;
         QJSValueList args;
         if (reply->error() != QNetworkReply::NoError) {
             args << reply->errorString();

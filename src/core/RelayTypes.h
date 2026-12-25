@@ -6,44 +6,21 @@
 
 namespace relay::core {
 
-struct TorBoxAccount {
-    int id = 0;
-    QString torboxEmail;
-    bool isActive = false;
-    QString lastSyncedAt;
-    QString lastUpdatedAt;
-    bool isSyncing = false;
-
-    static TorBoxAccount fromJson(const QJsonObject &obj) {
-        TorBoxAccount a;
-        a.id = obj.value(QStringLiteral("id")).toInt();
-        a.torboxEmail = obj.value(QStringLiteral("torbox_email")).toString();
-        a.isActive = obj.value(QStringLiteral("is_active")).toBool();
-        a.lastSyncedAt = obj.value(QStringLiteral("last_synced_at")).toString();
-        a.lastUpdatedAt = obj.value(QStringLiteral("last_updated_at")).toString();
-        a.isSyncing = obj.value(QStringLiteral("is_syncing")).toBool();
-        return a;
-    }
-};
-
 struct MovieItem {
     int id = 0;
     int accountId = 0;
     int torrentId = 0;
     int fileId = 0;
-    QString remotePath;
     QString filename;
     QString shortName;
     qint64 size = 0;
     QString sizeFormatted;
-    QString mimeType;
     int tmdbId = 0;
     QString title;
     QString year;
     QString posterUrl;
     QString backdropUrl;
     QString overview;
-    QString syncedAt;
     int percent = 0;
     bool completed = false;
 
@@ -53,12 +30,10 @@ struct MovieItem {
         m.accountId = obj.value(QStringLiteral("account_id")).toInt();
         m.torrentId = obj.value(QStringLiteral("torrent_id")).toInt();
         m.fileId = obj.value(QStringLiteral("file_id")).toInt();
-        m.remotePath = obj.value(QStringLiteral("remote_path")).toString();
         m.filename = obj.value(QStringLiteral("filename")).toString();
         m.shortName = obj.value(QStringLiteral("short_name")).toString();
-        m.size = static_cast<qint64>(obj.value(QStringLiteral("size")).toDouble(0.0));
+        m.size = obj.value(QStringLiteral("size")).toInteger(0);
         m.sizeFormatted = obj.value(QStringLiteral("sizeFormatted")).toString();
-        m.mimeType = obj.value(QStringLiteral("mime_type")).toString();
         m.tmdbId = obj.value(QStringLiteral("tmdb_id")).toInt();
         m.title = obj.value(QStringLiteral("title")).toString();
         if (m.title.isEmpty()) m.title = m.shortName.isEmpty() ? m.filename : m.shortName;
@@ -66,7 +41,6 @@ struct MovieItem {
         m.posterUrl = obj.value(QStringLiteral("poster_url")).toString();
         m.backdropUrl = obj.value(QStringLiteral("backdrop_url")).toString();
         m.overview = obj.value(QStringLiteral("overview")).toString();
-        m.syncedAt = obj.value(QStringLiteral("synced_at")).toString();
         m.percent = obj.value(QStringLiteral("percent")).toInt();
         m.completed = obj.value(QStringLiteral("completed")).toBool();
         return m;
@@ -102,19 +76,15 @@ struct TvEpisodeItem {
     int accountId = 0;
     int torrentId = 0;
     int fileId = 0;
-    QString remotePath;
     QString filename;
     QString shortName;
     qint64 size = 0;
     QString sizeFormatted;
-    QString mimeType;
     int seasonNumber = 0;
     int episodeNumber = 0;
-    int episodeEndNumber = 0;
     QString episodeTitle;
     QString episodeOverview;
     QString stillUrl;
-    QString torrentName;
     int percent = 0;
     bool completed = false;
 
@@ -124,19 +94,15 @@ struct TvEpisodeItem {
         e.accountId = obj.value(QStringLiteral("account_id")).toInt();
         e.torrentId = obj.value(QStringLiteral("torrent_id")).toInt();
         e.fileId = obj.value(QStringLiteral("file_id")).toInt();
-        e.remotePath = obj.value(QStringLiteral("remote_path")).toString();
         e.filename = obj.value(QStringLiteral("filename")).toString();
         e.shortName = obj.value(QStringLiteral("short_name")).toString();
-        e.size = static_cast<qint64>(obj.value(QStringLiteral("size")).toDouble(0.0));
+        e.size = obj.value(QStringLiteral("size")).toInteger(0);
         e.sizeFormatted = obj.value(QStringLiteral("sizeFormatted")).toString();
-        e.mimeType = obj.value(QStringLiteral("mime_type")).toString();
         e.seasonNumber = obj.value(QStringLiteral("season_number")).toInt();
         e.episodeNumber = obj.value(QStringLiteral("episode_number")).toInt();
-        e.episodeEndNumber = obj.value(QStringLiteral("episode_end_number")).toInt();
         e.episodeTitle = obj.value(QStringLiteral("episode_title")).toString();
         e.episodeOverview = obj.value(QStringLiteral("episode_overview")).toString();
         e.stillUrl = obj.value(QStringLiteral("still_url")).toString();
-        e.torrentName = obj.value(QStringLiteral("torrent_name")).toString();
         e.percent = obj.value(QStringLiteral("percent")).toInt();
         e.completed = obj.value(QStringLiteral("completed")).toBool();
         return e;
@@ -173,9 +139,7 @@ struct ContinueWatchingItem {
     QString year;
     double positionSeconds = 0.0;
     double durationSeconds = 0.0;
-    bool hasDuration = false;
     int percent = 0;
-    QString lastUpdated;
     bool upNext = false;
 
     static ContinueWatchingItem fromJson(const QJsonObject &obj) {
@@ -194,12 +158,11 @@ struct ContinueWatchingItem {
         c.backdropUrl = obj.value(QStringLiteral("backdrop_url")).toString();
         c.year = obj.value(QStringLiteral("year")).toString();
         c.positionSeconds = obj.value(QStringLiteral("position_seconds")).toDouble(0.0);
-        if (!obj.value(QStringLiteral("duration_seconds")).isNull()) {
-            c.hasDuration = true;
-            c.durationSeconds = obj.value(QStringLiteral("duration_seconds")).toDouble(0.0);
+        const QJsonValue durVal = obj.value(QStringLiteral("duration_seconds"));
+        if (obj.contains(QStringLiteral("duration_seconds")) && !durVal.isNull()) {
+            c.durationSeconds = durVal.toDouble(0.0);
         }
         c.percent = obj.value(QStringLiteral("percent")).toInt();
-        c.lastUpdated = obj.value(QStringLiteral("last_updated")).toString();
         c.upNext = obj.value(QStringLiteral("up_next")).toBool();
         return c;
     }
@@ -208,15 +171,14 @@ struct ContinueWatchingItem {
 struct PlaybackProgress {
     double position = 0.0;
     double duration = 0.0;
-    bool hasDuration = false;
     bool completed = false;
 
     static PlaybackProgress fromJson(const QJsonObject &obj) {
         PlaybackProgress p;
         p.position = obj.value(QStringLiteral("position")).toDouble(0.0);
-        if (!obj.value(QStringLiteral("duration")).isNull() && obj.contains(QStringLiteral("duration"))) {
-            p.hasDuration = true;
-            p.duration = obj.value(QStringLiteral("duration")).toDouble(0.0);
+        const QJsonValue durVal = obj.value(QStringLiteral("duration"));
+        if (obj.contains(QStringLiteral("duration")) && !durVal.isNull()) {
+            p.duration = durVal.toDouble(0.0);
         }
         p.completed = obj.value(QStringLiteral("completed")).toBool(false);
         return p;
@@ -242,8 +204,12 @@ struct NextEpisodeInfo {
             return n;
         }
         const QJsonObject inner = nextVal.toObject();
+        const QString url = inner.value(QStringLiteral("url")).toString().trimmed();
+        if (url.isEmpty()) {
+            return n;
+        }
         n.exists = true;
-        n.url = inner.value(QStringLiteral("url")).toString();
+        n.url = url;
         n.accountId = inner.value(QStringLiteral("account_id")).toInt();
         n.torrentId = inner.value(QStringLiteral("torrent_id")).toInt();
         n.fileId = inner.value(QStringLiteral("file_id")).toInt();
@@ -254,13 +220,6 @@ struct NextEpisodeInfo {
         n.episodeTitle = inner.value(QStringLiteral("episode_title")).toString();
         return n;
     }
-};
-
-struct SyncResult {
-    int filesSynced = 0;
-    int filesAdded = 0;
-    int filesModified = 0;
-    int filesDeleted = 0;
 };
 
 }

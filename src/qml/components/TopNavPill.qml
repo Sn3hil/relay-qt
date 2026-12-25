@@ -15,8 +15,9 @@ Rectangle {
     signal moveFocusDownRequested()
 
     readonly property bool compact: parent ? parent.width < 640 : false
+    readonly property int maxPillWidth: parent ? Math.max(240, parent.width - 32) : 700
     implicitHeight: Math.max(36, theme.sp(42))
-    implicitWidth: Math.min(parent ? parent.width - 32 : 700, navLayout.implicitWidth + 16)
+    implicitWidth: Math.min(maxPillWidth, navLayout.implicitWidth + 16)
     radius: implicitHeight / 2
     color: theme.navPillBg
     border.color: "#40FFFFFF"
@@ -60,9 +61,12 @@ Rectangle {
     }
 
     function clearAndCloseSearch() {
+        var hadFocus = searchInput.activeFocus;
         searchInput.text = "";
         root.searchExpanded = false;
-        root.searchTextEdited("");
+        if (hadFocus) {
+            root.moveFocusDownRequested();
+        }
     }
 
     RowLayout {
@@ -85,7 +89,8 @@ Rectangle {
                 required property var modelData
                 readonly property bool isActive: root.activeTab === modelData.id
 
-                implicitWidth: Math.max(root.compact ? 52 : theme.sp(68), tabLabel.implicitWidth + (root.compact ? 16 : theme.sp(26)))
+                readonly property int tabPad: root.compact ? Math.max(8, Math.round(12 / Math.max(1.0, theme.uiScale))) : theme.sp(26)
+                implicitWidth: Math.max(root.compact ? 44 : theme.sp(68), tabLabel.implicitWidth + tabPad)
                 implicitHeight: Math.max(28, theme.sp(32))
                 radius: implicitHeight / 2
                 color: isActive ? theme.navActivePill : (tabHover.containsMouse ? "#28000000" : "transparent")
@@ -154,7 +159,9 @@ Rectangle {
         Rectangle {
             id: searchBox
             visible: width > 1 || root.searchExpanded
-            implicitWidth: root.searchExpanded ? (root.compact ? 112 : theme.sp(174)) : 0
+            implicitWidth: root.searchExpanded
+                           ? (root.compact ? Math.max(68, Math.min(112, root.maxPillWidth - 290)) : theme.sp(174))
+                           : 0
             implicitHeight: Math.max(26, theme.sp(30))
             radius: implicitHeight / 2
             color: "#CC030303"
@@ -190,8 +197,11 @@ Rectangle {
                 font.pixelSize: theme.sp(13)
                 clip: true
                 activeFocusOnTab: root.searchExpanded
-                text: root.searchText
-                onTextChanged: root.searchTextEdited(text)
+                text: ""
+                onTextChanged: {
+                    if (root.searchText !== text) root.searchText = text;
+                    root.searchTextEdited(text);
+                }
                 Keys.onDownPressed: root.moveFocusDownRequested()
                 Keys.onReturnPressed: root.moveFocusDownRequested()
                 Keys.onEnterPressed: root.moveFocusDownRequested()
@@ -272,8 +282,8 @@ Rectangle {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 function toggleSearch() {
-                    root.searchExpanded = !root.searchExpanded;
-                    if (root.searchExpanded) {
+                    if (!root.searchExpanded) {
+                        root.searchExpanded = true;
                         searchInput.forceActiveFocus();
                     } else {
                         root.clearAndCloseSearch();

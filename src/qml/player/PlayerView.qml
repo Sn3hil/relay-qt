@@ -30,6 +30,12 @@ Item {
             wakeOsd();
         } else {
             osdHideTimer.stop();
+            singleClickTimer.stop();
+            osdVisible = true;
+            if (osdLoader.item) {
+                if (osdLoader.item.hasOwnProperty("activePopup")) osdLoader.item.activePopup = "";
+                if (osdLoader.item.hasOwnProperty("scrubbing")) osdLoader.item.scrubbing = false;
+            }
             activeSidebarId = "";
         }
     }
@@ -115,6 +121,7 @@ Item {
     Connections {
         target: root.rootWindow
         function onVisibilityChanged() { root.syncOsdTheme(); }
+        function onScreenChanged() { root.syncOsdTheme(); }
     }
 
     Connections {
@@ -154,6 +161,15 @@ Item {
                 }
             }
 
+            Timer {
+                id: singleClickTimer
+                interval: 200
+                repeat: false
+                onTriggered: {
+                    mpvController.togglePause();
+                }
+            }
+
             MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
@@ -163,9 +179,16 @@ Item {
                 onClicked: {
                     root.forceActiveFocus();
                     root.wakeOsd();
-                    mpvController.togglePause();
+                    if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
+                        osdLoader.item.activePopup = "";
+                        return;
+                    }
+                    singleClickTimer.restart();
                 }
-                onDoubleClicked: root.toggleFullscreen()
+                onDoubleClicked: {
+                    singleClickTimer.stop();
+                    root.toggleFullscreen();
+                }
             }
 
             Item {
@@ -184,6 +207,7 @@ Item {
             Loader {
                 id: osdLoader
                 anchors.fill: parent
+                active: root.visible
                 source: root.customOsdSource.length > 0 ? root.customOsdSource : Qt.resolvedUrl("PlayerOsd.qml")
 
                 onLoaded: {
@@ -196,7 +220,7 @@ Item {
                     item.osdVisible = Qt.binding(function() { return root.osdVisible; });
                     item.loadingStream = Qt.binding(function() { return playbackCoordinator.loading; });
                     item.isFullscreen = Qt.binding(function() {
-                        return rootWindow && rootWindow.visibility === Window.FullScreen;
+                        return Boolean(rootWindow && rootWindow.visibility === Window.FullScreen);
                     });
                     item.nextEpisodeReady = Qt.binding(function() { return playbackCoordinator.nextEpisodeReady; });
                     item.nextEpisodeLabel = Qt.binding(function() { return playbackCoordinator.nextEpisodeLabel; });
@@ -226,11 +250,17 @@ Item {
                 delegate: Loader {
                     required property var modelData
                     anchors.fill: parent
-                    source: modelData.qmlUrl
+                    active: root.visible
+                    Component.onCompleted: {
+                        var props = {
+                            pluginApi: root.pluginManager.bridgeForPlugin(modelData.pluginId)
+                        };
+                        setSource(modelData.qmlUrl, props);
+                    }
                     onLoaded: {
-                        if (!item) return;
-                        item.pluginApi = root.pluginManager.bridgeForPlugin(modelData.pluginId);
-                        if (item.hasOwnProperty("theme")) item.theme = Qt.binding(function() { return root.theme; });
+                        if (item && item.hasOwnProperty("theme")) {
+                            item.theme = Qt.binding(function() { return root.theme; });
+                        }
                     }
                 }
             }
@@ -284,11 +314,15 @@ Item {
                     anchors.fill: parent
                     active: root.visible
                     visible: root.activeSidebarId === modelData.pluginId
-                    source: modelData.qmlUrl
+                    Component.onCompleted: {
+                        setSource(modelData.qmlUrl, {
+                            pluginApi: root.pluginManager.bridgeForPlugin(modelData.pluginId)
+                        });
+                    }
                     onLoaded: {
-                        if (!item) return;
-                        item.pluginApi = root.pluginManager.bridgeForPlugin(modelData.pluginId);
-                        if (item.hasOwnProperty("theme")) item.theme = Qt.binding(function() { return root.theme; });
+                        if (item && item.hasOwnProperty("theme")) {
+                            item.theme = Qt.binding(function() { return root.theme; });
+                        }
                     }
                 }
             }
@@ -296,51 +330,73 @@ Item {
     }
 
     Keys.onPressed: function(event) {
+        var focusItem = rootWindow ? rootWindow.activeFocusItem : null;
+        var inTextInput = Boolean(focusItem && (focusItem.cursorPosition !== undefined || focusItem.canPaste !== undefined));
+        if (inTextInput) {
+            return;
+        }
+
         root.wakeOsd();
         if (root.pluginManager && root.pluginManager.dispatchKeyEvent(event.key, event.modifiers)) {
             event.accepted = true;
             return;
         }
-        if (mpvController.hasExplicitInputBinding(event.key, event.modifiers, event.text)) {
+        var hasExplicit = mpvController.hasExplicitInputBinding(event.key, event.modifiers, event.text);
+        if (hasExplicit) {
             if (mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
                 event.accepted = true;
                 return;
             }
         }
-        if (event.key === Qt.Key_Space || event.key === Qt.Key_K) {
-            mpvController.togglePause();
-            event.accepted = true;
-        } else if (event.key === Qt.Key_Left) {
-            mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? -30 : -5);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_Right) {
-            mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? 30 : 5);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_J) {
-            mpvController.seekRelative(-10);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_L) {
-            mpvController.seekRelative(10);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_Up) {
-            mpvController.setVolume(mpvController.volume + 5);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_Down) {
-            mpvController.setVolume(mpvController.volume - 5);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_M) {
-            mpvController.setMuted(!mpvController.muted);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_F) {
-            root.toggleFullscreen();
-            event.accepted = true;
-        } else if (event.key === Qt.Key_S) {
-            mpvController.setSubVisible(!mpvController.subVisible);
-            event.accepted = true;
-        } else if (event.key === Qt.Key_N && playbackCoordinator.nextEpisodeReady) {
-            playbackCoordinator.playNextEpisode();
-            event.accepted = true;
-        } else if (mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
+        var nonShiftMods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
+        if (nonShiftMods === 0) {
+            if (event.key === Qt.Key_Space || event.key === Qt.Key_K) {
+                mpvController.togglePause();
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_Left) {
+                mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? -30 : -5);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_Right) {
+                mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? 30 : 5);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_J) {
+                mpvController.seekRelative(-10);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_L) {
+                mpvController.seekRelative(10);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_Up) {
+                mpvController.setVolume(mpvController.volume + 5);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_Down) {
+                mpvController.setVolume(mpvController.volume - 5);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_M) {
+                mpvController.setMuted(!mpvController.muted);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_F) {
+                root.toggleFullscreen();
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_S) {
+                mpvController.setSubVisible(!mpvController.subVisible);
+                event.accepted = true;
+                return;
+            } else if (event.key === Qt.Key_N && playbackCoordinator.nextEpisodeReady) {
+                playbackCoordinator.playNextEpisode();
+                event.accepted = true;
+                return;
+            }
+        }
+        if (!hasExplicit && mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
             event.accepted = true;
         }
     }

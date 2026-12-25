@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QMutex>
+#include <QMutexLocker>
 #include <QString>
 
 #include <optional>
@@ -28,6 +29,7 @@ public:
 
     std::optional<QString> readSecret(const QString &key, QString *errorOut = nullptr) override {
         if (errorOut) errorOut->clear();
+        QMutexLocker locker(&mutex_);
         const auto it = secrets_.constFind(key);
         if (it == secrets_.constEnd()) return std::nullopt;
         return it.value();
@@ -35,18 +37,21 @@ public:
 
     bool writeSecret(const QString &key, const QString &value, QString *errorOut = nullptr) override {
         if (errorOut) errorOut->clear();
+        QMutexLocker locker(&mutex_);
         secrets_.insert(key, value);
         return true;
     }
 
     bool deleteSecret(const QString &key, QString *errorOut = nullptr) override {
         if (errorOut) errorOut->clear();
+        QMutexLocker locker(&mutex_);
         secrets_.remove(key);
         return true;
     }
 
 private:
     QHash<QString, QString> secrets_;
+    mutable QMutex mutex_;
 };
 
 /// User-private persistent SecretStore saved with owner-only (0600) permissions.
@@ -58,7 +63,6 @@ public:
 
     QString backendName() const override { return QStringLiteral("Private file (0600)"); }
     bool isPersistent() const override { return true; }
-    QString filePath() const { return filePath_; }
 
     std::optional<QString> readSecret(const QString &key, QString *errorOut = nullptr) override;
     bool writeSecret(const QString &key, const QString &value, QString *errorOut = nullptr) override;

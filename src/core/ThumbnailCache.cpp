@@ -14,10 +14,13 @@
 namespace relay::core {
 namespace {
 
+constexpr qint64 kMaxThumbnailBytes = 20 * 1024 * 1024;
+
 QString extensionFromUrlPath(const QString &path) {
     const QString lower = path.toLower();
     if (lower.endsWith(QLatin1String(".png"))) return QStringLiteral("png");
     if (lower.endsWith(QLatin1String(".webp"))) return QStringLiteral("webp");
+    if (lower.endsWith(QLatin1String(".gif"))) return QStringLiteral("gif");
     if (lower.endsWith(QLatin1String(".jpeg")) || lower.endsWith(QLatin1String(".jpg"))) {
         return QStringLiteral("jpg");
     }
@@ -37,15 +40,16 @@ ThumbnailCache::ThumbnailCache(QString cacheDir, QNetworkAccessManager *nam, QOb
 
     if (!nam_) {
         nam_ = new QNetworkAccessManager(this);
-        ownsNam_ = true;
     }
 }
 
 ThumbnailCache::~ThumbnailCache() {
     if (currentReply_) {
-        currentReply_->abort();
-        currentReply_->deleteLater();
+        QNetworkReply *reply = currentReply_;
         currentReply_.clear();
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
 }
 
@@ -70,7 +74,7 @@ QString ThumbnailCache::cachedFilePath(const QUrl &url) const {
     if (!preferred.isEmpty()) {
         candidates << preferred;
     }
-    for (const char *ext : {"jpg", "webp", "png"}) {
+    for (const char *ext : {"jpg", "webp", "png", "gif"}) {
         const QString s = QLatin1String(ext);
         if (!candidates.contains(s)) {
             candidates << s;
@@ -150,6 +154,12 @@ void ThumbnailCache::processNext() {
     QNetworkReply *reply = nam_->get(req);
     currentReply_ = reply;
 
+    connect(reply, &QNetworkReply::downloadProgress, this, [reply](qint64 received, qint64 total) {
+        if (received > kMaxThumbnailBytes || total > kMaxThumbnailBytes) {
+            reply->abort();
+        }
+    });
+
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         const QUrl url = inFlightUrl_;
         const QList<quint64> waiters = inFlightRequestIds_;
@@ -161,16 +171,18 @@ void ThumbnailCache::processNext() {
         reply->deleteLater();
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray body = reply->readAll();
+        const QByteArray body = reply->read(kMaxThumbnailBytes + 1);
         const QByteArray contentType = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray().toLower();
 
         QString savedPath;
         QString errMsg;
         bool transient = false;
-        if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
+        if (body.size() > kMaxThumbnailBytes) {
+            errMsg = QStringLiteral("Thumbnail exceeds size limit");
+        } else if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
             errMsg = reply->errorString().isEmpty() ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
             transient = (status == 429 || status >= 500 || status == 0);
-        } else if (!looksLikeImage(contentType, body)) {
+        } else if (!looksLikeImage(body)) {
             errMsg = QStringLiteral("Response is not a valid image");
         } else {
             const QString ext = detectExtension(url, contentType, body);
@@ -190,11 +202,11 @@ void ThumbnailCache::processNext() {
             QMetaObject::invokeMethod(this, &ThumbnailCache::processNext, Qt::QueuedConnection);
         } else if (transient && attempt == 0 && !waiters.isEmpty()) {
             qCDebug(relayApi) << "Retrying thumbnail fetch after transient failure:" << url.toString() << errMsg;
-            pendingQueue_.append(PendingItem{url, waiters, 1});
-            QPointer<ThumbnailCache> self(this);
-            QTimer::singleShot(700, this, [self]() {
-                if (self) self->processNext();
+            QTimer::singleShot(700, this, [this, url, waiters]() {
+                pendingQueue_.append(PendingItem{url, waiters, 1});
+                processNext();
             });
+            QMetaObject::invokeMethod(this, &ThumbnailCache::processNext, Qt::QueuedConnection);
         } else {
             qCDebug(relayApi) << "Thumbnail fetch skipped/failed for" << url.toString() << ":" << errMsg;
             for (quint64 reqId : waiters) {
@@ -205,25 +217,25 @@ void ThumbnailCache::processNext() {
     });
 }
 
-bool ThumbnailCache::looksLikeImage(const QByteArray &contentType, const QByteArray &data) {
+bool ThumbnailCache::looksLikeImage(const QByteArray &data) {
     if (data.size() < 12) return false;
-    if (contentType.startsWith("image/")) return true;
     if (data.startsWith("\xFF\xD8\xFF")) return true;
     if (data.startsWith("\x89PNG\r\n\x1a\n")) return true;
     if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") return true;
-    if (data.startsWith("GIF8")) return true;
+    if (data.startsWith("GIF87a") || data.startsWith("GIF89a")) return true;
     return false;
 }
 
 QString ThumbnailCache::detectExtension(const QUrl &url,
                                           const QByteArray &contentType,
                                           const QByteArray &data) {
-    if (contentType.contains("png") || data.startsWith("\x89PNG\r\n\x1a\n")) {
-        return QStringLiteral("png");
-    }
-    if (contentType.contains("webp") || (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP")) {
-        return QStringLiteral("webp");
-    }
+    if (data.startsWith("\x89PNG\r\n\x1a\n")) return QStringLiteral("png");
+    if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") return QStringLiteral("webp");
+    if (data.startsWith("GIF87a") || data.startsWith("GIF89a")) return QStringLiteral("gif");
+    if (data.startsWith("\xFF\xD8\xFF")) return QStringLiteral("jpg");
+    if (contentType.contains("png")) return QStringLiteral("png");
+    if (contentType.contains("webp")) return QStringLiteral("webp");
+    if (contentType.contains("gif")) return QStringLiteral("gif");
     const QString fromPath = extensionFromUrlPath(url.path());
     if (!fromPath.isEmpty()) return fromPath;
     return QStringLiteral("jpg");

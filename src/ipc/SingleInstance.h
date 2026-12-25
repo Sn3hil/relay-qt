@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QLocalServer>
+#include <QLockFile>
 #include <QObject>
 #include <QString>
 
@@ -21,13 +22,14 @@ public:
 
     bool sendCommand(const QString &command, QString *replyOut = nullptr, int timeoutMs = 1000) const;
 
-    QString serverName() const { return serverName_; }
-
 signals:
     void commandReceived(const QString &command);
 
 private:
     QString serverName_;
+#ifdef Q_OS_UNIX
+    std::unique_ptr<QLockFile> lockFile_;
+#endif
     std::unique_ptr<QLocalServer> server_;
 };
 

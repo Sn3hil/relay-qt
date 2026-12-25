@@ -13,6 +13,7 @@ Item {
     property bool seasonMenuOpen: false
 
     signal backRequested()
+    signal selectVersionRequested(string title, var versions, var episodeMeta)
 
     Connections {
         target: appController
@@ -49,6 +50,29 @@ Item {
         scroller.contentY = 0;
         if (root.activeEpisode) playEpBtn.forceActiveFocus();
         else seasonTrigger.forceActiveFocus();
+    }
+
+    function triggerPlayEpisode(idx) {
+        if (idx < 0 || idx >= appController.episodesModel.count) return;
+        var ep = appController.episodesModel.get(idx);
+        if (!ep || ep.accountId === undefined) return;
+        var versions = appController.episodeVersionsForRow(idx);
+        if (versions.length > 1) {
+            var epCode = "S" + ep.seasonNumber + "E" + ep.episodeNumber;
+            var title = appController.selectedShowTitle + " · " + epCode +
+                        (ep.episodeTitle && ep.episodeTitle.length > 0 ? " · " + ep.episodeTitle : "");
+            root.selectVersionRequested(title, versions, {
+                showTitle: appController.selectedShowTitle,
+                seasonNumber: ep.seasonNumber,
+                episodeNumber: ep.episodeNumber,
+                episodeTitle: ep.episodeTitle || ""
+            });
+        } else {
+            appController.playEpisode(
+                ep.accountId, ep.torrentId, ep.fileId,
+                appController.selectedShowTitle,
+                ep.seasonNumber, ep.episodeNumber, ep.episodeTitle);
+        }
     }
 
     Rectangle {
@@ -89,6 +113,7 @@ Item {
                     blurEnabled: true
                     blurMax: 32
                     blur: 0.35
+                    autoPaddingEnabled: false
                     opacity: backdropRaw.status === Image.Ready ? 1.0 : 0.0
                     visible: opacity > 0.01
                     Behavior on opacity {
@@ -243,12 +268,19 @@ Item {
                                                ? (root.width < 820 ? theme.sp(240) : theme.sp(460))
                                                : (root.width < 820 ? theme.sp(168) : theme.sp(258))
                         Layout.preferredHeight: root.activeEpisode
-                                                ? (root.width < 820 ? theme.sp(220) : theme.sp(316))
+                                                ? (root.width < 820 ? theme.sp(165) : theme.sp(316))
                                                 : (root.width < 820 ? theme.sp(252) : theme.sp(387))
                         radius: 22
                         color: theme.surfaceElevated
 
                         Behavior on Layout.preferredWidth {
+                            NumberAnimation {
+                                duration: theme.animMedium
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: theme.curveEnter
+                            }
+                        }
+                        Behavior on Layout.preferredHeight {
                             NumberAnimation {
                                 duration: theme.animMedium
                                 easing.type: Easing.BezierSpline
@@ -358,12 +390,7 @@ Item {
                                 }
 
                                 function playActive() {
-                                    var ep = root.activeEpisode;
-                                    if (!ep) return;
-                                    appController.playEpisode(
-                                        ep.accountId, ep.torrentId, ep.fileId,
-                                        appController.selectedShowTitle,
-                                        ep.seasonNumber, ep.episodeNumber, ep.episodeTitle);
+                                    root.triggerPlayEpisode(root.selectedEpisodeIndex);
                                 }
 
                                 Keys.onUpPressed: backPill.forceActiveFocus()
@@ -394,7 +421,9 @@ Item {
                                         color: theme.primaryCtaFg
                                     }
                                     Text {
-                                        text: "Play Episode"
+                                        text: root.activeEpisode && root.activeEpisode.versionCount > 1
+                                              ? "Play Episode (" + root.activeEpisode.versionCount + ")"
+                                              : "Play Episode"
                                         textFormat: Text.PlainText
                                         color: theme.primaryCtaFg
                                         font.family: theme.fontFamilyBody
@@ -486,17 +515,10 @@ Item {
                             else if (root.selectedEpisodeIndex + 1 < count) root.selectedEpisodeIndex += 1;
                         }
                         function playSelectedOrFirst() {
-                            var ep = root.activeEpisode;
-                            if (!ep && count > 0) {
+                            if (root.selectedEpisodeIndex < 0 && count > 0) {
                                 root.selectedEpisodeIndex = 0;
-                                ep = root.activeEpisode;
                             }
-                            if (ep) {
-                                appController.playEpisode(
-                                    ep.accountId, ep.torrentId, ep.fileId,
-                                    appController.selectedShowTitle,
-                                    ep.seasonNumber, ep.episodeNumber, ep.episodeTitle);
-                            }
+                            root.triggerPlayEpisode(root.selectedEpisodeIndex);
                         }
 
                         Keys.onUpPressed: seasonTrigger.forceActiveFocus()
@@ -639,10 +661,10 @@ Item {
                                         root.selectedEpisodeIndex = epDel.index;
                                         episodeCarousel.forceActiveFocus();
                                     }
-                                    onDoubleClicked: appController.playEpisode(
-                                        epDel.accountId, epDel.torrentId, epDel.fileId,
-                                        appController.selectedShowTitle,
-                                        epDel.seasonNumber, epDel.episodeNumber, epDel.episodeTitle)
+                                    onDoubleClicked: {
+                                        root.selectedEpisodeIndex = epDel.index;
+                                        root.triggerPlayEpisode(epDel.index);
+                                    }
                                 }
                             }
                         }
@@ -679,11 +701,42 @@ Item {
                             else backPill.forceActiveFocus();
                         }
                         Keys.onDownPressed: {
-                            if (!root.seasonMenuOpen) episodeCarousel.forceActiveFocus();
+                            if (root.seasonMenuOpen && seasonRep.count > 0) {
+                                var list = appController.selectedShowSeasons || [];
+                                var idx = list.indexOf(appController.episodesModel.activeSeason);
+                                var target = seasonRep.itemAt(idx >= 0 ? idx : 0);
+                                if (target) target.forceActiveFocus();
+                            } else {
+                                episodeCarousel.forceActiveFocus();
+                            }
                         }
-                        Keys.onReturnPressed: root.seasonMenuOpen = !root.seasonMenuOpen
-                        Keys.onEnterPressed: root.seasonMenuOpen = !root.seasonMenuOpen
-                        Keys.onSpacePressed: root.seasonMenuOpen = !root.seasonMenuOpen
+                        Keys.onReturnPressed: {
+                            root.seasonMenuOpen = !root.seasonMenuOpen;
+                            if (root.seasonMenuOpen && seasonRep.count > 0) {
+                                var list = appController.selectedShowSeasons || [];
+                                var idx = list.indexOf(appController.episodesModel.activeSeason);
+                                var target = seasonRep.itemAt(idx >= 0 ? idx : 0);
+                                if (target) target.forceActiveFocus();
+                            }
+                        }
+                        Keys.onEnterPressed: {
+                            root.seasonMenuOpen = !root.seasonMenuOpen;
+                            if (root.seasonMenuOpen && seasonRep.count > 0) {
+                                var list = appController.selectedShowSeasons || [];
+                                var idx = list.indexOf(appController.episodesModel.activeSeason);
+                                var target = seasonRep.itemAt(idx >= 0 ? idx : 0);
+                                if (target) target.forceActiveFocus();
+                            }
+                        }
+                        Keys.onSpacePressed: {
+                            root.seasonMenuOpen = !root.seasonMenuOpen;
+                            if (root.seasonMenuOpen && seasonRep.count > 0) {
+                                var list = appController.selectedShowSeasons || [];
+                                var idx = list.indexOf(appController.episodesModel.activeSeason);
+                                var target = seasonRep.itemAt(idx >= 0 ? idx : 0);
+                                if (target) target.forceActiveFocus();
+                            }
+                        }
                         Keys.onLeftPressed: {
                             var list = appController.selectedShowSeasons || [];
                             var idx = list.indexOf(appController.episodesModel.activeSeason);
@@ -781,8 +834,11 @@ Item {
                                 spacing: 2
 
                                 Repeater {
+                                    id: seasonRep
                                     model: appController.selectedShowSeasons
                                     delegate: Rectangle {
+                                        id: seasonRow
+                                        required property int index
                                         required property var modelData
                                         readonly property bool isCurrent: modelData === appController.episodesModel.activeSeason
 
@@ -792,6 +848,31 @@ Item {
                                         color: isCurrent
                                                ? theme.surfaceActiveRow
                                                : (seasonRowHover.containsMouse ? "#28282D" : "transparent")
+                                        border.color: seasonRow.activeFocus ? "#FFFFFF" : "transparent"
+                                        border.width: seasonRow.activeFocus ? 2 : 0
+                                        activeFocusOnTab: root.seasonMenuOpen
+
+                                        function chooseSeason() {
+                                            appController.episodesModel.activeSeason = seasonRow.modelData;
+                                            root.seasonMenuOpen = false;
+                                            seasonTrigger.forceActiveFocus();
+                                        }
+
+                                        Keys.onUpPressed: {
+                                            if (seasonRow.index > 0) seasonRep.itemAt(seasonRow.index - 1).forceActiveFocus();
+                                            else seasonTrigger.forceActiveFocus();
+                                        }
+                                        Keys.onDownPressed: {
+                                            if (seasonRow.index + 1 < seasonRep.count) seasonRep.itemAt(seasonRow.index + 1).forceActiveFocus();
+                                        }
+                                        Keys.onReturnPressed: chooseSeason()
+                                        Keys.onEnterPressed: chooseSeason()
+                                        Keys.onSpacePressed: chooseSeason()
+                                        Keys.onEscapePressed: function(event) {
+                                            event.accepted = true;
+                                            root.seasonMenuOpen = false;
+                                            seasonTrigger.forceActiveFocus();
+                                        }
 
                                         RowLayout {
                                             anchors.fill: parent
@@ -822,10 +903,7 @@ Item {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                appController.episodesModel.activeSeason = modelData;
-                                                root.seasonMenuOpen = false;
-                                            }
+                                            onClicked: seasonRow.chooseSeason()
                                         }
                                     }
                                 }
