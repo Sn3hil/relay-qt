@@ -59,4 +59,4 @@ private:
     QString cacheDir_;
 };
 
-} // namespace relay::ui
+}

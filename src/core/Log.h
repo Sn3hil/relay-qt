@@ -13,7 +13,6 @@ Q_DECLARE_LOGGING_CATEGORY(relayPlatform)
 
 namespace relay::core {
 
-/// Configures Qt categorized logging filters and optional log-file mirroring.
 void configureLogging(bool debugEnabled, const QString &logFilePath = QString());
 
-} // namespace relay::core
+}

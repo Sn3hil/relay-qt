@@ -10,7 +10,6 @@
 
 namespace relay::plugins {
 
-/// In-app Syncplay TCP/TLS JSON protocol client driving embedded playback via PluginPlayerProxy.
 class SyncplayClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectionChanged)
@@ -88,4 +87,4 @@ private:
     QVariantList chatMessages_;
 };
 
-} // namespace relay::plugins
+}

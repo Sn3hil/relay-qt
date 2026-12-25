@@ -35,7 +35,7 @@ struct PluginManifest {
     QString name;
     QString version;
     QString apiVersion = QStringLiteral("1.0");
-    QString type = QStringLiteral("extension"); // "theme" | "extension" | "sidecar"
+    QString type = QStringLiteral("extension");
     QString author;
     QString description;
     bool defaultEnabled = false;
@@ -62,10 +62,9 @@ struct PluginManifest {
 /// Resolves relativePath strictly inside rootDir (blocks .. traversal and absolute paths).
 QString resolveContainedPath(const QString &rootDir, const QString &relativePath);
 
-/// Parses and validates a manifest.json file from pluginDir.
 bool parsePluginManifest(const QString &pluginDir,
                          bool isBuiltin,
                          PluginManifest *outManifest,
                          QString *errorOut);
 
-} // namespace relay::plugins
+}

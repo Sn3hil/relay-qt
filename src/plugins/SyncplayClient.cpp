@@ -323,4 +323,4 @@ void SyncplayClient::setStatus(bool connected, bool connecting, const QString &t
     emit connectionChanged();
 }
 
-} // namespace relay::plugins
+}

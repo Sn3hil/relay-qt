@@ -15,13 +15,22 @@ ApplicationWindow {
     minimumHeight: 420
     visible: true
     title: "Relay"
-    color: theme.bgCanvas
+    flags: Qt.platform.os === "osx"
+           ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint)
+           : Qt.Window
+    color: Qt.platform.os === "osx" ? "transparent" : theme.bgCanvas
+    topPadding: 0
+    leftPadding: 0
+    rightPadding: 0
+    bottomPadding: 0
 
-    property string activeTab: "movies" // "home" | "movies" | "shows" | "settings"
-    property string subPage: ""         // "" | "movieDetails" | "showDetails"
+    property string activeTab: "movies"
+    property string subPage: ""
     property string selectedMovieKey: ""
     property bool keyringWarningDismissed: false
     property bool uiScaleHudReady: false
+    readonly property bool macTitlebarOverlay: Qt.platform.os === "osx" &&
+                                               rootWindow.visibility !== Window.FullScreen
 
     ThemeTokens {
         id: theme
@@ -38,6 +47,11 @@ ApplicationWindow {
 
     Component.onCompleted: {
         uiScaleHudReady = true;
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: theme.bgCanvas
     }
 
     function switchTab(tabId) {
@@ -244,6 +258,7 @@ ApplicationWindow {
             visible: opacity > 0.01
             theme: theme
             appController: ctxApp
+            macTitlebarOverlay: rootWindow.macTitlebarOverlay
             movieGroupKey: rootWindow.selectedMovieKey
             onBackRequested: {
                 rootWindow.subPage = "";
@@ -287,6 +302,7 @@ ApplicationWindow {
             visible: opacity > 0.01
             theme: theme
             appController: ctxApp
+            macTitlebarOverlay: rootWindow.macTitlebarOverlay
             onBackRequested: {
                 rootWindow.subPage = "";
                 browseView.focusPrimary(true);
@@ -345,13 +361,28 @@ ApplicationWindow {
             }
         }
 
+        Item {
+            id: macTitlebarDragArea
+            visible: rootWindow.macTitlebarOverlay
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 36
+            z: 45
+
+            DragHandler {
+                target: null
+                onActiveChanged: if (active) rootWindow.startSystemMove()
+            }
+        }
+
         TopNavPill {
             id: topNav
             readonly property bool shown: rootWindow.subPage === ""
             opacity: shown ? 1.0 : 0.0
             visible: opacity > 0.01
             anchors.top: parent.top
-            anchors.topMargin: 12
+            anchors.topMargin: (rootWindow.macTitlebarOverlay && rootWindow.width < 660) ? 38 : 12
             anchors.horizontalCenter: parent.horizontalCenter
             z: 50
             theme: theme
@@ -367,7 +398,7 @@ ApplicationWindow {
             onRefreshRequested: ctxApp.refreshLibrary(true)
             onMoveFocusDownRequested: {
                 if (rootWindow.activeTab === "settings") settingsView.focusPrimary();
-                else browseView.focusPrimary(true);
+                else browseView.focusPrimary(false);
             }
 
             transform: Translate {
@@ -515,7 +546,7 @@ ApplicationWindow {
 
     ToastBanner {
         anchors.top: parent.top
-        anchors.topMargin: 64
+        anchors.topMargin: (rootWindow.macTitlebarOverlay && rootWindow.width < 660) ? 90 : 64
         anchors.left: parent.left
         anchors.right: parent.right
         z: 200

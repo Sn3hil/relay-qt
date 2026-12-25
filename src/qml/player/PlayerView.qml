@@ -25,12 +25,32 @@ Item {
 
     onActiveChanged: {
         if (active) {
+            syncOsdTheme();
             forceActiveFocus();
             wakeOsd();
         } else {
             osdHideTimer.stop();
             activeSidebarId = "";
         }
+    }
+
+    Component.onCompleted: syncOsdTheme()
+
+    function syncOsdTheme() {
+        if (!mpvController || !theme) return;
+        var dpr = (rootWindow && rootWindow.screen && rootWindow.screen.devicePixelRatio)
+                  ? rootWindow.screen.devicePixelRatio
+                  : 1.0;
+        var macTop = (Qt.platform.os === "osx" && rootWindow && rootWindow.visibility !== Window.FullScreen);
+        var marginY = macTop ? 98 : 78;
+        mpvController.applyOsdTheme(
+            String(theme.fontFamilyBody || "sans-serif"),
+            String(theme.osdText || "#FFFFFF"),
+            String(theme.osdBg || "#E8141416"),
+            theme.sp(14),
+            20,
+            marginY,
+            dpr);
     }
 
     function wakeOsd() {
@@ -73,6 +93,28 @@ Item {
                 osdHideTimer.restart();
             }
         }
+        function onVolumeChanged() {
+            if (root.active) root.wakeOsd();
+        }
+        function onMutedChanged() {
+            if (root.active) root.wakeOsd();
+        }
+        function onHandleChanged() {
+            root.syncOsdTheme();
+        }
+    }
+
+    Connections {
+        target: root.theme
+        function onUiScaleChanged() { root.syncOsdTheme(); }
+        function onOsdTextChanged() { root.syncOsdTheme(); }
+        function onOsdBgChanged() { root.syncOsdTheme(); }
+        function onFontFamilyBodyChanged() { root.syncOsdTheme(); }
+    }
+
+    Connections {
+        target: root.rootWindow
+        function onVisibilityChanged() { root.syncOsdTheme(); }
     }
 
     Connections {
@@ -103,10 +145,13 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            MpvItem {
-                id: mpvSurface
+            Loader {
+                id: mpvSurfaceLoader
                 anchors.fill: parent
-                controller: root.mpvController
+                active: root.visible
+                sourceComponent: MpvItem {
+                    controller: root.mpvController
+                }
             }
 
             MouseArea {
@@ -123,7 +168,19 @@ Item {
                 onDoubleClicked: root.toggleFullscreen()
             }
 
-            // Customizable OSD Loader (defaults to PlayerOsd.qml; swappable by theme plugins)
+            Item {
+                visible: Qt.platform.os === "osx" && rootWindow && rootWindow.visibility !== Window.FullScreen
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 36
+
+                DragHandler {
+                    target: null
+                    onActiveChanged: if (active && rootWindow) rootWindow.startSystemMove()
+                }
+            }
+
             Loader {
                 id: osdLoader
                 anchors.fill: parent
@@ -238,7 +295,6 @@ Item {
         }
     }
 
-    // Keyboard shortcuts (check plugin actions first; Escape on non-repeat KeyRelease)
     Keys.onPressed: function(event) {
         root.wakeOsd();
         if (root.pluginManager && root.pluginManager.dispatchKeyEvent(event.key, event.modifiers)) {

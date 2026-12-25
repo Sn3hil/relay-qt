@@ -8,7 +8,7 @@ namespace relay::core {
 
 struct TrackInfo {
     int id = 0;
-    QString type; // "audio", "sub", "video"
+    QString type;
     QString title;
     QString lang;
     bool selected = false;
@@ -61,4 +61,4 @@ signals:
     void backendError(const QString &message);
 };
 
-} // namespace relay::core
+}

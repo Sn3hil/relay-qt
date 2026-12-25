@@ -15,7 +15,6 @@
 
 namespace relay::core {
 
-/// HTTP client for all Bearer-compatible Relay endpoints.
 class RelayClient final : public QObject {
     Q_OBJECT
 
@@ -95,4 +94,4 @@ private:
     QHash<QString, CachedEntry> etagCache_;
 };
 
-} // namespace relay::core
+}

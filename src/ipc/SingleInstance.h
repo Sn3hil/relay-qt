@@ -8,7 +8,6 @@
 
 namespace relay::ipc {
 
-/// Cross-platform single-instance local socket IPC (pure QtCore + QtNetwork).
 class SingleInstance final : public QObject {
     Q_OBJECT
 
@@ -18,10 +17,8 @@ public:
 
     static QString computeServerName(const QString &configScopePath);
 
-    /// Attempts to start listening as primary instance. Returns false if another instance owns the socket.
     bool startServer();
 
-    /// Sends a command line / action payload (e.g. "PING", "RAISE", "PLAY <target>") to an existing instance.
     bool sendCommand(const QString &command, QString *replyOut = nullptr, int timeoutMs = 1000) const;
 
     QString serverName() const { return serverName_; }
@@ -34,4 +31,4 @@ private:
     std::unique_ptr<QLocalServer> server_;
 };
 
-} // namespace relay::ipc
+}

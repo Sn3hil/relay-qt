@@ -229,7 +229,7 @@ private:
     QHash<QTcpSocket *, QByteArray> buffers_;
 };
 
-} // namespace
+}
 
 class TestAuthAndClient : public QObject {
     Q_OBJECT
@@ -332,7 +332,7 @@ private slots:
         restartedClient.setCacheDirectory(apiCacheDir);
         QSignalSpy restoreAuthSpy(&restoredAuth, &AuthManager::authStateChanged);
         restoredAuth.restoreSession();
-        QVERIFY(restoredAuth.isInitializing()); // Splash active before /api/auth/me completes (no sign-in flash)
+        QVERIFY(restoredAuth.isInitializing());
         QTRY_COMPARE(restoreAuthSpy.count(), 1);
         QTRY_VERIFY(!restoredAuth.isInitializing());
         QVERIFY(restoredAuth.isAuthenticated());
@@ -375,6 +375,43 @@ private slots:
         QCOMPARE(thumbSpy.at(2).at(1).toBool(), true);
         QCOMPARE(thumbSpy.at(2).at(2).toString(), localA);
         QCOMPARE(server.thumbCalls, 2);
+    }
+
+    void fileSecretStorePersistsWithOwnerOnlyPermissions() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString secretPath = dir.filePath(QStringLiteral("secrets/secrets.json"));
+
+        {
+            FileSecretStore store(secretPath);
+            QVERIFY(store.isPersistent());
+            QVERIFY(!store.readSecret(QStringLiteral("relay_bearer_token")).has_value());
+            QVERIFY(store.writeSecret(QStringLiteral("relay_bearer_token"), QStringLiteral("tok-123")));
+            QVERIFY(store.writeSecret(QStringLiteral("plugin:relay.builtin.syncplay:password"), QStringLiteral("pw")));
+        }
+
+        const QFileInfo fi(secretPath);
+        QVERIFY(fi.exists());
+#ifdef Q_OS_UNIX
+        const QFileDevice::Permissions perms = fi.permissions();
+        QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
+        QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
+        QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
+        QVERIFY(!perms.testFlag(QFileDevice::WriteGroup));
+        QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+        QVERIFY(!perms.testFlag(QFileDevice::WriteOther));
+#endif
+
+        FileSecretStore reloaded(secretPath);
+        QCOMPARE(reloaded.readSecret(QStringLiteral("relay_bearer_token")).value(), QStringLiteral("tok-123"));
+        QCOMPARE(reloaded.readSecret(QStringLiteral("plugin:relay.builtin.syncplay:password")).value(),
+                 QStringLiteral("pw"));
+        QVERIFY(reloaded.deleteSecret(QStringLiteral("plugin:relay.builtin.syncplay:password")));
+        QVERIFY(!reloaded.readSecret(QStringLiteral("plugin:relay.builtin.syncplay:password")).has_value());
+        QCOMPARE(reloaded.readSecret(QStringLiteral("relay_bearer_token")).value(), QStringLiteral("tok-123"));
+
+        QVERIFY(reloaded.deleteSecret(QStringLiteral("relay_bearer_token")));
+        QVERIFY(!QFileInfo::exists(secretPath));
     }
 };
 

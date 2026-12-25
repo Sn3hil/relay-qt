@@ -183,7 +183,7 @@ private:
     QHash<QTcpSocket *, QByteArray> buffers_;
 };
 
-} // namespace
+}
 
 class TestPlaybackCoordinator : public QObject {
     Q_OBJECT

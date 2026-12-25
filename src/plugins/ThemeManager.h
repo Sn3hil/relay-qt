@@ -10,8 +10,6 @@
 
 namespace relay::plugins {
 
-/// Resolves active theme tokens (built-in Relay Noir + installed theme plugins)
-/// and optional custom PlayerOsd QML override URL.
 class ThemeManager final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString activeThemeId READ activeThemeId NOTIFY themeChanged)
@@ -48,4 +46,4 @@ private:
     QVariantList availableThemes_;
 };
 
-} // namespace relay::plugins
+}

@@ -60,11 +60,10 @@ Item {
         easing.bezierCurve: theme.curveEnter
     }
 
-    // Non-blocking wheel handler: supports trackpad/horizontal wheel, Shift+Wheel, and optional vertical fallback
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.NoButton
-        propagateComposedEvents: true
+    // Non-blocking wheel handler without cursorShape override (preserves card hover cursors underneath)
+    WheelHandler {
+        target: null
+        acceptedModifiers: Qt.KeyboardModifierMask
         onWheel: function(wheel) {
             if (!root.targetList || (wheel.modifiers & Qt.ControlModifier)) {
                 wheel.accepted = false;

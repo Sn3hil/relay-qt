@@ -14,6 +14,32 @@ const QSet<QString> &protectedDirectives() {
     static const QSet<QString> kProtected = {
         QStringLiteral("vo"),
         QStringLiteral("osc"),
+        QStringLiteral("osd-bar"),
+        QStringLiteral("osd-level"),
+        QStringLiteral("osd-font"),
+        QStringLiteral("osd-font-size"),
+        QStringLiteral("osd-color"),
+        QStringLiteral("osd-back-color"),
+        QStringLiteral("osd-border-style"),
+        QStringLiteral("osd-border-size"),
+        QStringLiteral("osd-border-color"),
+        QStringLiteral("osd-outline-color"),
+        QStringLiteral("osd-outline-size"),
+        QStringLiteral("osd-shadow-color"),
+        QStringLiteral("osd-shadow-offset"),
+        QStringLiteral("osd-scale"),
+        QStringLiteral("osd-scale-by-window"),
+        QStringLiteral("osd-align-x"),
+        QStringLiteral("osd-align-y"),
+        QStringLiteral("osd-margin-x"),
+        QStringLiteral("osd-margin-y"),
+        QStringLiteral("osd-margin-y-offset"),
+        QStringLiteral("osd-bar-align-x"),
+        QStringLiteral("osd-bar-align-y"),
+        QStringLiteral("osd-bar-w"),
+        QStringLiteral("osd-bar-h"),
+        QStringLiteral("osd-bar-border-size"),
+        QStringLiteral("osd-bar-outline-size"),
         QStringLiteral("wid"),
         QStringLiteral("fullscreen"),
         QStringLiteral("fs"),
@@ -204,7 +230,7 @@ void scanUserScripts(const QString &mpvDir, MpvResolvedConfig &out) {
     }
 }
 
-} // namespace
+}
 
 QString MpvConfigResolver::defaultSystemMpvDir() {
     const QString xdgConfig = qEnvironmentVariable("XDG_CONFIG_HOME");
@@ -224,12 +250,10 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
                                              const MpvUiOverrides &overrides) {
     MpvResolvedConfig result;
 
-    // 1. Safe built-in defaults
     upsertOption(result.options, QStringLiteral("keep-open"), QStringLiteral("yes"), QStringLiteral("builtin"));
     upsertOption(result.options, QStringLiteral("hwdec"), QStringLiteral("auto-safe"), QStringLiteral("builtin"));
     upsertOption(result.options, QStringLiteral("ytdl"), QStringLiteral("no"), QStringLiteral("builtin"));
 
-    // 2. External mpv config + input.conf + scripts
     if (mode == MpvConfigMode::SystemMpvDir) {
         const QString dir = systemMpvDir.isEmpty() ? defaultSystemMpvDir() : systemMpvDir;
         const QFileInfo dirInfo(dir);
@@ -261,7 +285,6 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
         }
     }
 
-    // 3. UI overrides (take precedence over file settings)
     if (!overrides.hwdec.trimmed().isEmpty()) {
         upsertOption(result.options, QStringLiteral("hwdec"), overrides.hwdec.trimmed(), QStringLiteral("ui"));
     }
@@ -293,9 +316,22 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
     // 4. Hard embedded invariants (must never be overridden)
     upsertOption(result.options, QStringLiteral("vo"), QStringLiteral("libmpv"), QStringLiteral("required"));
     upsertOption(result.options, QStringLiteral("osc"), QStringLiteral("no"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-bar"), QStringLiteral("no"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-level"), QStringLiteral("0"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-scale-by-window"), QStringLiteral("no"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-border-style"), QStringLiteral("background-box"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-border-size"), QStringLiteral("6"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-shadow-offset"), QStringLiteral("0"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-color"), QStringLiteral("#FFFFFFFF"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-back-color"), QStringLiteral("#E8141416"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-font-size"), QStringLiteral("15"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-align-x"), QStringLiteral("left"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-align-y"), QStringLiteral("top"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-margin-x"), QStringLiteral("20"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-margin-y"), QStringLiteral("76"), QStringLiteral("required"));
     upsertOption(result.options, QStringLiteral("keep-open"), QStringLiteral("yes"), QStringLiteral("required"));
 
     return result;
 }
 
-} // namespace relay::core
+}

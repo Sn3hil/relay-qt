@@ -68,4 +68,4 @@ inline bool shouldPrefetchNextEpisode(MediaKind kind,
     return (durationSeconds - positionSeconds) <= 40.0;
 }
 
-} // namespace relay::core
+}

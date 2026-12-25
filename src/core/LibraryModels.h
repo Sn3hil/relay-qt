@@ -8,7 +8,6 @@
 
 namespace relay::core {
 
-/// Grouped movie entry combining multiple versions/torrents for the same movie.
 struct MovieGroup {
     QString groupKey;
     QString title;
@@ -198,4 +197,4 @@ private:
     QList<ContinueWatchingItem> items_;
 };
 
-} // namespace relay::core
+}

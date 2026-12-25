@@ -4,7 +4,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     required property var theme
-    property string activeTab: "movies" // "home" | "movies" | "shows" | "settings"
+    property string activeTab: "movies"
     property bool searchExpanded: false
     property string searchText: ""
     property bool refreshing: false
@@ -327,7 +327,7 @@ Rectangle {
                 id: syncBtnHover
                 anchors.fill: parent
                 hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
+                cursorShape: root.refreshing ? Qt.ArrowCursor : Qt.PointingHandCursor
                 onClicked: if (!root.refreshing) root.refreshRequested()
             }
         }

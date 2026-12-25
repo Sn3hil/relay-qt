@@ -122,4 +122,4 @@ private:
     QJsonObject pluginSettings_;
 };
 
-} // namespace relay::core
+}

@@ -136,6 +136,7 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
             loadNextEpisodeData(next);
             return;
         }
+        backend_->stop();
         setPhase(PlaybackPhase::Ended);
     });
 
@@ -338,4 +339,4 @@ void PlaybackCoordinator::loadNextEpisodeData(const NextEpisodeInfo &next) {
     backend_->loadStream(next.url, ok ? startSec : 0.0);
 }
 
-} // namespace relay::core
+}

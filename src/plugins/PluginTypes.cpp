@@ -38,7 +38,7 @@ QString canonicalizePath(const QString &absPath) {
     return QDir::cleanPath(absPath);
 }
 
-} // namespace
+}
 
 QString resolveContainedPath(const QString &rootDir, const QString &relativePath) {
     if (rootDir.isEmpty() || relativePath.isEmpty()) return {};
@@ -191,4 +191,4 @@ bool parsePluginManifest(const QString &pluginDir,
     return true;
 }
 
-} // namespace relay::plugins
+}

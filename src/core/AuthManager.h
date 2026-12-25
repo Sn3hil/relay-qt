@@ -13,7 +13,6 @@
 
 namespace relay::core {
 
-/// Manages Bearer authentication (OAuth 2.0 PKCE + DCR loopback, and MCP API Key).
 /// Pure QtCore + QtNetwork: emits openExternalUrlRequested() instead of calling QDesktopServices.
 class AuthManager final : public QObject {
     Q_OBJECT
@@ -37,19 +36,14 @@ public:
     static QString generateCodeVerifier();
     static QString computeCodeChallengeS256(const QString &verifier);
 
-    /// Restores any stored token from SecretStore and validates it against /api/auth/me.
     void restoreSession();
 
-    /// Validates and persists an MCP API key (<userId>:<hmac>) via GET /api/auth/me.
     Q_INVOKABLE void signInWithApiKey(const QString &apiKey);
 
-    /// Starts OAuth 2.0 PKCE S256 + DCR flow with a local loopback callback server.
     Q_INVOKABLE void startOAuthSignIn();
 
-    /// Cancels an in-flight OAuth loopback sign-in flow.
     Q_INVOKABLE void cancelOAuthSignIn();
 
-    /// Clears stored credentials and returns to unauthenticated state.
     Q_INVOKABLE void signOut();
 
     bool isAuthenticated() const { return !bearerToken_.isEmpty(); }
@@ -107,4 +101,4 @@ private:
     QString oauthTokenEndpoint_;
 };
 
-} // namespace relay::core
+}

@@ -27,7 +27,7 @@ QString movieGroupKey(const MovieItem &item) {
     return QStringLiteral("title:%1|%2").arg(item.title.toLower(), item.year);
 }
 
-} // namespace
+}
 
 MovieListModel::MovieListModel(QObject *parent)
     : QAbstractListModel(parent) {}
@@ -432,4 +432,4 @@ void ContinueWatchingModel::setItems(const QList<ContinueWatchingItem> &items) {
     emit countChanged();
 }
 
-} // namespace relay::core
+}

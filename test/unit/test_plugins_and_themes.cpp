@@ -30,7 +30,7 @@ void writeTextFile(const QString &path, const QByteArray &content) {
     f.close();
 }
 
-} // namespace
+}
 
 class TestPluginsAndThemes : public QObject {
     Q_OBJECT
@@ -144,6 +144,8 @@ private slots:
 
         bridge->settings()->set(QStringLiteral("token"), QStringLiteral("secret-xyz"));
         QCOMPARE(bridge->settings()->get(QStringLiteral("token")).toString(), QStringLiteral("secret-xyz"));
+        bridge->settings()->set(QStringLiteral("token"), QString());
+        QVERIFY(!store->readSecret(QStringLiteral("plugin:com.test.notes:token")).has_value());
 
         QVERIFY(!bridge->storage()->writeJson(QStringLiteral("../escape.json"), QVariantMap{{QStringLiteral("a"), 1}}));
         QVERIFY(bridge->storage()->writeJson(QStringLiteral("Arrival.json"),

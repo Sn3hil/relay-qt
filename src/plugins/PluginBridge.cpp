@@ -1,5 +1,4 @@
 #include "plugins/PluginBridge.h"
-#include "core/Log.h"
 
 #include <QDir>
 #include <QFile>
@@ -64,7 +63,12 @@ QVariant PluginSettingsProxy::get(const QString &key) const {
 void PluginSettingsProxy::set(const QString &key, const QVariant &value) {
     if (isSecretKey(key) && secrets_) {
         const QString secretKey = QStringLiteral("plugin:%1:%2").arg(manifest_.id, key);
-        secrets_->writeSecret(secretKey, value.toString());
+        const QString secretVal = value.toString();
+        if (secretVal.isEmpty()) {
+            secrets_->deleteSecret(secretKey);
+        } else {
+            secrets_->writeSecret(secretKey, secretVal);
+        }
         emit changed(key, value);
         return;
     }
@@ -370,4 +374,4 @@ PluginBridge::PluginBridge(const PluginManifest &manifest,
     , ui_(manifest_.id, app, this)
     , http_(manifest_, nam, this) {}
 
-} // namespace relay::plugins
+}

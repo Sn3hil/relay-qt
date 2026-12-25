@@ -196,9 +196,6 @@ private:
     std::atomic<bool> finishedEmitted_{false};
 };
 
-/// Exposes Sequential Disk-Cached Thumbnails to QML as:
-///   `image://thumb/<percentEncodedUrl>` or
-///   `image://thumb/r=<radiusPx>,w=<w>,h=<h>/<percentEncodedUrl>`
 class ThumbImageProvider final : public QQuickAsyncImageProvider {
 public:
     explicit ThumbImageProvider(relay::core::ThumbnailCache *cache)
@@ -226,4 +223,4 @@ private:
     QPointer<relay::core::ThumbnailCache> cache_;
 };
 
-} // namespace relay::ui
+}

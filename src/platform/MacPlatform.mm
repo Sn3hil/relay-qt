@@ -1,6 +1,9 @@
 #include "platform/PlatformIntegration.h"
 #include "core/Log.h"
 
+#include <QWindow>
+
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <Security/Security.h>
@@ -9,6 +12,45 @@ namespace relay::platform {
 namespace {
 
 constexpr auto kKeychainService = "dev.relay.client";
+
+/// Returns true only when the running binary carries a non-ad-hoc signing identity
+/// with a stable TeamIdentifier. Legacy login-keychain ACLs bind ad-hoc builds to
+/// their volatile cdhash, triggering macOS password prompts after every rebuild/update.
+bool hasStableSigningIdentity() {
+    SecCodeRef code = nullptr;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess || !code) {
+        return false;
+    }
+    SecStaticCodeRef staticCode = nullptr;
+    const OSStatus staticStatus = SecCodeCopyStaticCode(code, kSecCSDefaultFlags, &staticCode);
+    CFRelease(code);
+    if (staticStatus != errSecSuccess || !staticCode) {
+        return false;
+    }
+
+    CFDictionaryRef info = nullptr;
+    const OSStatus infoStatus =
+        SecCodeCopySigningInformation(staticCode, kSecCSSigningInformation, &info);
+    CFRelease(staticCode);
+    if (infoStatus != errSecSuccess || !info) {
+        return false;
+    }
+
+    bool stable = false;
+    const auto *flagsVal = static_cast<CFNumberRef>(CFDictionaryGetValue(info, kSecCodeInfoFlags));
+    int64_t flags = 0;
+    const bool isAdhoc = flagsVal && CFGetTypeID(flagsVal) == CFNumberGetTypeID() &&
+                         CFNumberGetValue(flagsVal, kCFNumberSInt64Type, &flags) &&
+                         ((static_cast<uint64_t>(flags) & kSecCodeSignatureAdhoc) != 0);
+    if (!isAdhoc) {
+        const auto *teamId =
+            static_cast<CFStringRef>(CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier));
+        stable = teamId && CFGetTypeID(teamId) == CFStringGetTypeID() &&
+                 CFStringGetLength(teamId) > 0;
+    }
+    CFRelease(info);
+    return stable;
+}
 
 class MacKeychainStore final : public relay::core::SecretStore {
 public:
@@ -105,7 +147,13 @@ public:
     ~MacPlatform() override { setPlaybackIdleInhibited(false); }
 
     std::shared_ptr<relay::core::SecretStore> createSecretStore() override {
-        return std::make_shared<MacKeychainStore>();
+        if (hasStableSigningIdentity()) {
+            qCInfo(relayPlatform) << "Using macOS Keychain for signed build";
+            return std::make_shared<MacKeychainStore>();
+        }
+        qCInfo(relayPlatform)
+            << "Ad-hoc/unsigned macOS build detected; using private 0600 file secret store";
+        return std::make_shared<relay::core::FileSecretStore>();
     }
 
     void setPlaybackIdleInhibited(bool inhibited) override {
@@ -123,15 +171,46 @@ public:
         }
     }
 
+    void configureWindow(QWindow *window) override {
+        if (!window) return;
+        @autoreleasepool {
+            const WId wid = window->winId();
+            if (!wid) return;
+            NSView *view = reinterpret_cast<NSView *>(wid);
+            NSWindow *nsWindow = view.window;
+            if (!nsWindow) return;
+
+            nsWindow.titlebarAppearsTransparent = YES;
+            nsWindow.titleVisibility = NSWindowTitleHidden;
+            if (@available(macOS 11.0, *)) {
+                nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+            }
+            nsWindow.backgroundColor = [NSColor clearColor];
+            nsWindow.movableByWindowBackground = NO;
+
+            static const NSWindowButton kButtons[] = {
+                NSWindowCloseButton,
+                NSWindowMiniaturizeButton,
+                NSWindowZoomButton,
+            };
+            for (NSWindowButton btn : kButtons) {
+                if (NSButton *nsBtn = [nsWindow standardWindowButton:btn]) {
+                    nsBtn.hidden = NO;
+                    nsBtn.alphaValue = 1.0;
+                }
+            }
+        }
+    }
+
 private:
     IOPMAssertionID assertionId_ = 0;
     bool hasAssertion_ = false;
 };
 
-} // namespace
+}
 
 std::unique_ptr<PlatformIntegration> createPlatformIntegration() {
     return std::make_unique<MacPlatform>();
 }
 
-} // namespace relay::platform
+}

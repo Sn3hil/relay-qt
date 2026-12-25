@@ -14,7 +14,6 @@
 
 namespace relay::ui {
 
-/// QML-facing application facade wiring RelayClient, LibraryModels, ThumbnailCache, AuthManager, and PlaybackCoordinator.
 class AppController final : public QObject {
     Q_OBJECT
     Q_PROPERTY(relay::core::ContinueWatchingModel *continueWatchingModel READ continueWatchingModel CONSTANT)
@@ -177,4 +176,4 @@ private:
     double wheelDeltaAccumulator_ = 0.0;
 };
 
-} // namespace relay::ui
+}

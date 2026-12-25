@@ -10,7 +10,7 @@ Item {
     property bool showProgress: false
     property string badgeText: ""
     property real cardWidth: 178
-    property real cardHeight: 236
+    property real cardHeight: 267
     property bool keyboardFocused: false
 
     signal clicked()

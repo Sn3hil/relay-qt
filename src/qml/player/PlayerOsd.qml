@@ -19,11 +19,12 @@ Item {
     property bool loadingStream: false
     property bool scrubbing: false
     property real scrubRatio: 0.0
-    property string activePopup: "" // "" | "audio" | "sub" | "speed" | "menu"
+    property string activePopup: ""
     property var sidebars: []
     property string activeSidebarId: ""
 
     readonly property bool compactLayout: root.width < 680
+    readonly property bool macTitlebarOverlay: Qt.platform.os === "osx" && !root.isFullscreen
     readonly property bool keepOsdOpen: activePopup.length > 0 || scrubbing || bottomHover.hovered || topHover.hovered
 
     signal userInteracted()
@@ -117,7 +118,7 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 92
+        height: root.macTitlebarOverlay ? 108 : 92
         opacity: root.osdVisible ? 1.0 : 0.0
         visible: opacity > 0.01
 
@@ -152,7 +153,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.topMargin: 16
+            anchors.topMargin: root.macTitlebarOverlay ? 38 : 16
             anchors.leftMargin: 20
             anchors.rightMargin: 20
             spacing: 10
@@ -291,7 +292,7 @@ Item {
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
         anchors.top: topBar.top
-        anchors.topMargin: 56
+        anchors.topMargin: root.macTitlebarOverlay ? 78 : 56
         anchors.right: parent.right
         anchors.rightMargin: 20
         width: Math.min(240, Math.max(170, root.width - 40))
@@ -387,9 +388,170 @@ Item {
         }
     }
 
+    component SettingSliderRow: Item {
+        id: rowRoot
+        property var sliderTheme: root.theme
+        property string label: ""
+        property real value: 0.0
+        property real from: 0.0
+        property real to: 100.0
+        property real stepSize: 1.0
+        property real defaultValue: 0.0
+        property string displayText: ""
+        property bool bipolar: false
+        signal moved(real nextValue)
+
+        readonly property bool modified: Math.abs(value - defaultValue) > (stepSize * 0.25)
+        readonly property real range: Math.max(0.0001, to - from)
+        readonly property real ratio: Math.max(0.0, Math.min(1.0, (value - from) / range))
+        readonly property real defaultRatio: Math.max(0.0, Math.min(1.0, (defaultValue - from) / range))
+
+        implicitHeight: 40
+
+        RowLayout {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: 8
+
+            Text {
+                Layout.fillWidth: true
+                text: rowRoot.label
+                textFormat: Text.PlainText
+                color: rowRoot.modified ? rowRoot.sliderTheme.textPrimary : rowRoot.sliderTheme.textSecondary
+                font.family: rowRoot.sliderTheme.fontFamilyBody
+                font.pixelSize: 12
+                font.weight: rowRoot.modified ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onDoubleClicked: rowRoot.moved(rowRoot.defaultValue)
+                }
+            }
+
+            Text {
+                text: rowRoot.displayText
+                textFormat: Text.PlainText
+                color: rowRoot.modified ? rowRoot.sliderTheme.osdAccent : rowRoot.sliderTheme.textMuted
+                font.family: rowRoot.sliderTheme.fontFamilyBody
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onDoubleClicked: rowRoot.moved(rowRoot.defaultValue)
+                }
+            }
+        }
+
+        Item {
+            id: sliderHit
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 20
+
+            function updateFromX(mouseX) {
+                var r = Math.max(0.0, Math.min(1.0, mouseX / Math.max(1, width)));
+                var raw = rowRoot.from + r * rowRoot.range;
+                var stepped = rowRoot.stepSize > 0
+                    ? Math.round(raw / rowRoot.stepSize) * rowRoot.stepSize
+                    : raw;
+                var clamped = Math.max(rowRoot.from, Math.min(rowRoot.to, stepped));
+                rowRoot.moved(clamped);
+            }
+
+            Rectangle {
+                id: sTrack
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: (sMouse.containsMouse || sMouse.pressed) ? 5 : 4
+                radius: height / 2
+                color: "#38FFFFFF"
+
+                Behavior on height {
+                    NumberAnimation {
+                        duration: rowRoot.sliderTheme.animFast
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: rowRoot.sliderTheme.curveMicro
+                    }
+                }
+
+                Rectangle {
+                    visible: rowRoot.bipolar
+                    x: Math.round(parent.width * rowRoot.defaultRatio) - 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 2
+                    height: 8
+                    radius: 1
+                    color: "#55FFFFFF"
+                }
+
+                Rectangle {
+                    height: parent.height
+                    x: rowRoot.bipolar ? parent.width * Math.min(rowRoot.defaultRatio, rowRoot.ratio) : 0
+                    width: rowRoot.bipolar
+                           ? parent.width * Math.abs(rowRoot.ratio - rowRoot.defaultRatio)
+                           : parent.width * rowRoot.ratio
+                    radius: height / 2
+                    color: rowRoot.sliderTheme.osdAccent
+                }
+            }
+
+            Item {
+                anchors.verticalCenter: sTrack.verticalCenter
+                x: Math.max(0, Math.min(sliderHit.width, sliderHit.width * rowRoot.ratio)) - width / 2
+                width: 20
+                height: 20
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 18
+                    height: 18
+                    radius: 9
+                    color: rowRoot.sliderTheme.osdAccent
+                    opacity: (sMouse.containsMouse || sMouse.pressed) ? 0.24 : 0.0
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: (sMouse.containsMouse || sMouse.pressed) ? 14 : 11
+                    height: width
+                    radius: width / 2
+                    color: rowRoot.sliderTheme.osdAccent
+
+                    Behavior on width {
+                        NumberAnimation {
+                            duration: rowRoot.sliderTheme.animFast
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: rowRoot.sliderTheme.curveMicro
+                        }
+                    }
+                }
+            }
+
+            MouseArea {
+                id: sMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: Qt.PointingHandCursor
+                onPressed: function(mouse) { sliderHit.updateFromX(mouse.x); }
+                onPositionChanged: function(mouse) {
+                    if (pressed) sliderHit.updateFromX(mouse.x);
+                }
+                onDoubleClicked: rowRoot.moved(rowRoot.defaultValue)
+            }
+        }
+    }
+
     Rectangle {
         id: trackPopover
-        readonly property bool shown: root.osdVisible && (root.activePopup === "audio" || root.activePopup === "sub" || root.activePopup === "speed")
+        readonly property bool shown: root.osdVisible && (root.activePopup === "audio" || root.activePopup === "sub")
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
         anchors.right: parent.right
@@ -431,9 +593,7 @@ Item {
                 spacing: 2
 
                 Text {
-                    text: root.activePopup === "audio"
-                          ? "Audio Tracks"
-                          : (root.activePopup === "sub" ? "Subtitles" : "Playback Speed")
+                    text: root.activePopup === "audio" ? "Audio Tracks" : "Subtitles"
                     textFormat: Text.PlainText
                     color: theme.textMuted
                     font.family: theme.fontFamilyBody
@@ -552,38 +712,295 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
 
-                Repeater {
-                    model: root.activePopup === "speed" ? [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] : []
-                    delegate: Rectangle {
-                        required property real modelData
-                        readonly property bool selected: player && Math.abs(player.speed - modelData) < 0.01
+    Rectangle {
+        id: settingsPopover
+        readonly property bool shown: root.osdVisible && root.activePopup === "settings"
+        opacity: shown ? 1.0 : 0.0
+        visible: opacity > 0.01
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+        anchors.bottom: bottomDock.top
+        anchors.bottomMargin: 8
+        width: Math.min(316, Math.max(220, root.width - 48))
+        implicitHeight: Math.min(
+            Math.max(180, root.height - (root.macTitlebarOverlay ? 210 : 185)),
+            settingsCol.implicitHeight + 24)
+        radius: 12
+        color: "#E8141416"
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: theme.animFast
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveStandard
+            }
+        }
+        transform: Translate {
+            y: settingsPopover.shown ? 0 : 10
+            Behavior on y {
+                NumberAnimation {
+                    duration: theme.animFast
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveEnter
+                }
+            }
+        }
+
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 12
+            contentHeight: settingsCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            ColumnLayout {
+                id: settingsCol
+                width: parent.width
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 2
+
+                    Text {
                         Layout.fillWidth: true
-                        implicitHeight: 32
-                        radius: 8
-                        color: selected ? "#26FFFFFF"
-                                        : (spdHover.containsMouse ? "#16FFFFFF" : "transparent")
+                        text: "PLAYER SETTINGS"
+                        textFormat: Text.PlainText
+                        color: theme.textMuted
+                        font.family: theme.fontFamilyBody
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+
+                    Rectangle {
+                        implicitWidth: resetTxt.implicitWidth + 14
+                        implicitHeight: 22
+                        radius: 11
+                        color: resetHover.containsMouse ? "#28FFFFFF" : "#18FFFFFF"
+                        Behavior on color { ColorAnimation { duration: theme.animFast } }
 
                         Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
-                            text: modelData + "x"
+                            id: resetTxt
+                            anchors.centerIn: parent
+                            text: "Reset"
                             textFormat: Text.PlainText
-                            color: theme.textPrimary
+                            color: theme.textSecondary
                             font.family: theme.fontFamilyBody
-                            font.pixelSize: 13
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
                         }
+
                         MouseArea {
-                            id: spdHover
+                            id: resetHover
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                player.setSpeed(modelData);
-                                root.activePopup = "";
+                                root.userInteracted();
+                                if (player) player.resetVideoAdjustments();
                             }
                         }
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Speed"
+                    from: 0.25
+                    to: 4.0
+                    stepSize: 0.05
+                    defaultValue: 1.0
+                    value: player ? player.speed : 1.0
+                    displayText: (player ? player.speed : 1.0).toFixed(2).replace(/\.?0+$/, "") + "x"
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setSpeed(v);
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    Layout.bottomMargin: 2
+                    height: 1
+                    color: "#1FFFFFFF"
+                }
+
+                Text {
+                    text: "VIDEO"
+                    textFormat: Text.PlainText
+                    color: theme.textMuted
+                    font.family: theme.fontFamilyBody
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Brightness"
+                    from: -100
+                    to: 100
+                    stepSize: 1
+                    defaultValue: 0
+                    bipolar: true
+                    value: player ? player.brightness : 0
+                    displayText: {
+                        var v = Math.round(player ? player.brightness : 0);
+                        return v > 0 ? ("+" + v) : String(v);
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setBrightness(v);
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Contrast"
+                    from: -100
+                    to: 100
+                    stepSize: 1
+                    defaultValue: 0
+                    bipolar: true
+                    value: player ? player.contrast : 0
+                    displayText: {
+                        var v = Math.round(player ? player.contrast : 0);
+                        return v > 0 ? ("+" + v) : String(v);
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setContrast(v);
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Gamma"
+                    from: -100
+                    to: 100
+                    stepSize: 1
+                    defaultValue: 0
+                    bipolar: true
+                    value: player ? player.gamma : 0
+                    displayText: {
+                        var v = Math.round(player ? player.gamma : 0);
+                        return v > 0 ? ("+" + v) : String(v);
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setGamma(v);
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Saturation"
+                    from: -100
+                    to: 100
+                    stepSize: 1
+                    defaultValue: 0
+                    bipolar: true
+                    value: player ? player.saturation : 0
+                    displayText: {
+                        var v = Math.round(player ? player.saturation : 0);
+                        return v > 0 ? ("+" + v) : String(v);
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setSaturation(v);
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Hue"
+                    from: -100
+                    to: 100
+                    stepSize: 1
+                    defaultValue: 0
+                    bipolar: true
+                    value: player ? player.hue : 0
+                    displayText: {
+                        var v = Math.round(player ? player.hue : 0);
+                        return v > 0 ? ("+" + v) : String(v);
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setHue(v);
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    Layout.bottomMargin: 2
+                    height: 1
+                    color: "#1FFFFFFF"
+                }
+
+                Text {
+                    text: "SUBTITLES & SYNC"
+                    textFormat: Text.PlainText
+                    color: theme.textMuted
+                    font.family: theme.fontFamilyBody
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Subtitle Position"
+                    from: 0
+                    to: 150
+                    stepSize: 1
+                    defaultValue: 100
+                    value: player ? player.subPos : 100
+                    displayText: Math.round(player ? player.subPos : 100) + "%"
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setSubPos(v);
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Audio Delay"
+                    from: -5.0
+                    to: 5.0
+                    stepSize: 0.05
+                    defaultValue: 0.0
+                    bipolar: true
+                    value: player ? player.audioDelay : 0.0
+                    displayText: {
+                        var v = player ? player.audioDelay : 0.0;
+                        return (v > 0.004 ? "+" : "") + v.toFixed(2) + "s";
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setAudioDelay(v);
+                    }
+                }
+
+                SettingSliderRow {
+                    Layout.fillWidth: true
+                    label: "Subtitle Delay"
+                    from: -5.0
+                    to: 5.0
+                    stepSize: 0.05
+                    defaultValue: 0.0
+                    bipolar: true
+                    value: player ? player.subDelay : 0.0
+                    displayText: {
+                        var v = player ? player.subDelay : 0.0;
+                        return (v > 0.004 ? "+" : "") + v.toFixed(2) + "s";
+                    }
+                    onMoved: function(v) {
+                        root.userInteracted();
+                        if (player) player.setSubtitleDelay(v);
                     }
                 }
             }
@@ -596,7 +1013,9 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 24
         anchors.bottom: bottomDock.top
-        anchors.bottomMargin: trackPopover.shown ? (trackPopover.height + 16) : 12
+        anchors.bottomMargin: trackPopover.shown
+                              ? (trackPopover.height + 16)
+                              : (settingsPopover.shown ? (settingsPopover.height + 16) : 12)
         implicitWidth: Math.min(root.width - 48, nextEpRow.implicitWidth + 28)
         implicitHeight: 38
         radius: 19
@@ -969,6 +1388,16 @@ Item {
                 }
 
                 Text {
+                    visible: !root.compactLayout
+                    text: player ? (player.muted ? "Muted" : (Math.round(player.volume) + "%")) : "100%"
+                    textFormat: Text.PlainText
+                    color: "#B8FFFFFF"
+                    font.family: theme.fontFamilyBody
+                    font.pixelSize: 11
+                    Layout.preferredWidth: 36
+                }
+
+                Text {
                     text: (player && appController)
                           ? appController.formatDuration(root.scrubbing ? root.scrubRatio * player.duration : player.position) +
                             " / " + appController.formatDuration(player.duration)
@@ -1026,7 +1455,7 @@ Item {
 
                 Repeater {
                     model: [
-                        { id: "speed", icon: "speed", label: player ? (player.speed.toFixed(2).replace(/\.00$/, "") + "x") : "1x" },
+                        { id: "settings", icon: "tune", label: root.compactLayout ? "" : "Settings" },
                         { id: "audio", icon: "music_note", label: root.compactLayout ? "" : "Audio" },
                         { id: "sub", icon: "subtitles", label: root.compactLayout ? "" : "Subtitles" }
                     ]
