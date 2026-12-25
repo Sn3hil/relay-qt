@@ -106,7 +106,6 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(qmlWarnings.size(), 0);
 
-        // Verify PlayerOsd compiles, hosts burger menu & aspect button, & wires closePlayerRequested cleanly
         QQmlComponent osdComp(&engine, QUrl(QStringLiteral("qrc:/relay/player/PlayerOsd.qml")));
         QVERIFY2(osdComp.isReady(), qPrintable(osdComp.errorString()));
         auto *osdItem = qobject_cast<QQuickItem *>(osdComp.createWithInitialProperties({
@@ -124,7 +123,6 @@ private slots:
         QCoreApplication::processEvents();
         delete osdItem;
 
-        // Verify MaterialIcon compiles cleanly with bundled font
         QQmlComponent iconComp(&engine, QUrl(QStringLiteral("qrc:/relay/components/MaterialIcon.qml")));
         QVERIFY2(iconComp.isReady(), qPrintable(iconComp.errorString()));
         QObject *iconObj = iconComp.createWithInitialProperties({
@@ -134,7 +132,6 @@ private slots:
         QVERIFY(iconObj != nullptr);
         delete iconObj;
 
-        // Verify RoundedImage compiles cleanly
         QQmlComponent rndComp(&engine, QUrl(QStringLiteral("qrc:/relay/components/RoundedImage.qml")));
         QVERIFY2(rndComp.isReady(), qPrintable(rndComp.errorString()));
         QObject *rndObj = rndComp.createWithInitialProperties({
@@ -148,7 +145,6 @@ private slots:
         QCOMPARE(AppController::formatDuration(65.0), QStringLiteral("01:05"));
         QCOMPARE(AppController::formatDuration(3665.0), QStringLiteral("01:01:05"));
 
-        // Verify Ctrl+Wheel / Ctrl+Plus / Ctrl+Minus / Ctrl+0 global scaling event filter
         QCoreApplication::instance()->installEventFilter(&appController);
         QCOMPARE(config.uiScale(), 1.0);
         QKeyEvent plusEv(QEvent::KeyPress, Qt::Key_Plus, Qt::ControlModifier);
@@ -170,10 +166,8 @@ private slots:
         QCoreApplication::sendEvent(rootWin, &resetEv);
         QCOMPARE(config.uiScale(), 1.0);
 
-        // Verify Alt+2 / Alt+4 tab switch and type-to-search property state cleanly
         QCOMPARE(rootWin->property("activeTab").toString(), QStringLiteral("movies"));
 
-        // Verify ThemeTokens, SplashView, CarouselNavButtons, BrowseView, MovieDetailsView, ShowDetailsView, SettingsView compile with zero warnings
         QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
         QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
         QObject *themeObj = themeComp.create();
@@ -224,7 +218,6 @@ private slots:
         QVERIFY(sdObj != nullptr);
         delete sdObj;
 
-        // Verify TopNavPill appendSearchAndFocus immediately accepts focus even while expanding
         QQmlComponent navComp(&engine, QUrl(QStringLiteral("qrc:/relay/components/TopNavPill.qml")));
         QVERIFY2(navComp.isReady(), qPrintable(navComp.errorString()));
         auto *navItem = qobject_cast<QQuickItem *>(navComp.createWithInitialProperties({
@@ -244,7 +237,6 @@ private slots:
         QCOMPARE(searchEditSpy.last().first().toString(), QStringLiteral("d"));
         delete navItem;
 
-        // Verify randomized hero & home lists populate cleanly from library snapshot
         QList<MovieItem> sampleMovies;
         QList<TvShowSummary> sampleShows;
         for (int i = 0; i < 8; ++i) {
@@ -276,7 +268,6 @@ private slots:
 
         delete themeObj;
 
-        // Also validate built-in Syncplay Sidebar.qml compiles & loads cleanly
         QVERIFY(!pluginManager.activeSidebars().isEmpty());
         const QString syncplayQml =
             pluginManager.activeSidebars().first().toMap().value(QStringLiteral("qmlUrl")).toString();

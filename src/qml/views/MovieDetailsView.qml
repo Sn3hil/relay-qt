@@ -70,7 +70,6 @@ Item {
             width: scroller.width
             spacing: 24
 
-            // Hero section
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(430, Math.min(560, theme.sp(530)))
@@ -111,7 +110,6 @@ Item {
                     }
                 }
 
-                // Top-left Back pill
                 Rectangle {
                     id: backPill
                     anchors.top: parent.top
@@ -170,7 +168,6 @@ Item {
                     }
                 }
 
-                // Centered Hero Grid (Poster + Details)
                 RowLayout {
                     anchors.centerIn: parent
                     anchors.verticalCenterOffset: 8
@@ -249,7 +246,6 @@ Item {
                             spacing: 14
                             Layout.topMargin: 8
 
-                            // Primary Play CTA only
                             Rectangle {
                                 id: playBtn
                                 implicitWidth: playCtaRow.implicitWidth + 36
@@ -326,7 +322,6 @@ Item {
                 }
             }
 
-            // More Movies carousel (randomized + horizontal arrows)
             ColumnLayout {
                 visible: (appController.homeMovies || []).length > 1
                 Layout.fillWidth: true

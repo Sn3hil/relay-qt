@@ -36,20 +36,25 @@ nix build
 
 ### macOS (Homebrew / Qt 6)
 
+Install dependencies via Homebrew:
+
+```bash
+brew install cmake ninja pkgconf qt@6 mpv
+```
+
+Homebrew installs `libarchive` as keg-only, and `mpv`'s `pkg-config` metadata depends on it, so pass both `qt@6` and `libarchive` in `CMAKE_PREFIX_PATH` when configuring:
+
 ```bash
 cmake -S . -B build -G Ninja \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)" \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6);$(brew --prefix libarchive)" \
   -DRELAY_BUILD_TESTS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
-cmake --install build --prefix ./dist
 ```
 
----
+Launch directly from the build tree for fast iteration (`open ./build/Relay.app`), or package a standalone ad-hoc signed bundle in `./dist/Relay.app` (takes ~45 seconds for `macdeployqt` and `codesign`):
 
-## Documentation
-
-- [docs/AGENTS.md](./docs/AGENTS.md) — Project architecture, current state tracker, and decisions log
-- [docs/PLUGINS.md](./docs/PLUGINS.md) — Plugin & Custom Theme authoring guide (`manifest.json`, tokens, `PluginBridge` API)
-- [docs/API_DOCS.md](./docs/API_DOCS.md) — Relay HTTP API specification
-- [docs/QT_CPP_CROSS_PLATFORM_GUIDE.md](./docs/QT_CPP_CROSS_PLATFORM_GUIDE.md) — Cross-platform Qt 6 engineering rules
+```bash
+cmake --install build --prefix ./dist
+open ./dist/Relay.app
+```

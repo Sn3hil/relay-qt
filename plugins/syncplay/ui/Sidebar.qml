@@ -60,7 +60,6 @@ Item {
         anchors.margins: 16
         spacing: 12
 
-        // Header + status
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -117,7 +116,6 @@ Item {
             }
         }
 
-        // Room quick fields when disconnected
         ColumnLayout {
             visible: !client.connected
             Layout.fillWidth: true
@@ -149,7 +147,6 @@ Item {
             }
         }
 
-        // Participants list
         Text {
             text: "Room (" + client.participants.length + ")"
             textFormat: Text.PlainText
@@ -194,7 +191,6 @@ Item {
             }
         }
 
-        // Chat log
         Text {
             text: "Room Chat"
             textFormat: Text.PlainText
@@ -229,7 +225,6 @@ Item {
             }
         }
 
-        // Chat input
         Rectangle {
             Layout.fillWidth: true
             height: 38

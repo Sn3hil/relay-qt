@@ -13,9 +13,6 @@
 
 namespace relay::plugins {
 
-// ---------------------------------------------------------------------------
-// PluginSettingsProxy
-// ---------------------------------------------------------------------------
 PluginSettingsProxy::PluginSettingsProxy(const PluginManifest &manifest,
                                          relay::core::Config *config,
                                          std::shared_ptr<relay::core::SecretStore> secrets,
@@ -93,9 +90,6 @@ QVariantMap PluginSettingsProxy::all() const {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// PluginPlayerProxy
-// ---------------------------------------------------------------------------
 PluginPlayerProxy::PluginPlayerProxy(const PluginManifest &manifest,
                                      QString dataDir,
                                      relay::core::PlaybackCoordinator *playback,
@@ -223,9 +217,6 @@ QVariantMap PluginPlayerProxy::captureScreenshot(const QString &relativePath, bo
     return mpv_->captureScreenshot(target, includeSubtitles);
 }
 
-// ---------------------------------------------------------------------------
-// PluginStorageProxy
-// ---------------------------------------------------------------------------
 PluginStorageProxy::PluginStorageProxy(const PluginManifest &manifest,
                                        QString dataDir,
                                        PluginSettingsProxy *settings,
@@ -299,9 +290,6 @@ QString PluginStorageProxy::resolveFileUrl(const QString &relativePath, const QS
     return QUrl::fromLocalFile(target).toString();
 }
 
-// ---------------------------------------------------------------------------
-// PluginUiProxy
-// ---------------------------------------------------------------------------
 PluginUiProxy::PluginUiProxy(QString pluginId, relay::ui::AppController *app, QObject *parent)
     : QObject(parent)
     , pluginId_(std::move(pluginId))
@@ -315,9 +303,6 @@ void PluginUiProxy::openSidebar() { emit sidebarVisibilityRequested(pluginId_, 1
 void PluginUiProxy::closeSidebar() { emit sidebarVisibilityRequested(pluginId_, 0); }
 void PluginUiProxy::toggleSidebar() { emit sidebarVisibilityRequested(pluginId_, -1); }
 
-// ---------------------------------------------------------------------------
-// PluginHttpProxy
-// ---------------------------------------------------------------------------
 PluginHttpProxy::PluginHttpProxy(const PluginManifest &manifest,
                                  QNetworkAccessManager *nam,
                                  QObject *parent)
@@ -367,9 +352,6 @@ void PluginHttpProxy::request(const QVariantMap &options, const QJSValue &callba
     });
 }
 
-// ---------------------------------------------------------------------------
-// PluginBridge
-// ---------------------------------------------------------------------------
 PluginBridge::PluginBridge(const PluginManifest &manifest,
                            QString dataDir,
                            relay::core::Config *config,

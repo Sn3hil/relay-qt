@@ -42,6 +42,21 @@ private slots:
         QVERIFY(resolveContainedPath(dir.path(), QStringLiteral("../outside.json")).isEmpty());
         QVERIFY(resolveContainedPath(dir.path(), QStringLiteral("/etc/passwd")).isEmpty());
         QVERIFY(!resolveContainedPath(dir.path(), QStringLiteral("notes/Movie.json")).isEmpty());
+
+        const QString realRoot = dir.filePath(QStringLiteral("real-root"));
+        const QString outsideDir = dir.filePath(QStringLiteral("outside"));
+        QVERIFY(QDir().mkpath(realRoot));
+        QVERIFY(QDir().mkpath(outsideDir));
+
+        const QString rootAlias = dir.filePath(QStringLiteral("root-alias"));
+        if (QFile::link(realRoot, rootAlias)) {
+            QVERIFY(!resolveContainedPath(rootAlias, QStringLiteral("notes/Movie.json")).isEmpty());
+        }
+
+        const QString escapeLink = QDir(realRoot).filePath(QStringLiteral("escape"));
+        if (QFile::link(outsideDir, escapeLink)) {
+            QVERIFY(resolveContainedPath(realRoot, QStringLiteral("escape/secret.json")).isEmpty());
+        }
     }
 
     void discoversThemesAndPluginsPermissionsKeybindsAndStorage() {
@@ -56,7 +71,6 @@ private slots:
         QDir().mkpath(userDir);
         QDir().mkpath(customNotesDir);
 
-        // User theme plugin with custom OSD
         writeTextFile(userDir + QStringLiteral("/ocean-theme/osd/CustomOsd.qml"),
                       "import QtQuick\nItem { property var theme; property var player; property var appController; "
                       "property string mediaTitle; property string mediaSubtitle; property bool osdVisible; "
@@ -75,7 +89,6 @@ private slots:
                       "}"
                       "}");
 
-        // Note-taking style extension plugin (tests keybind, storage, storage.userDir, sidebar)
         writeTextFile(userDir + QStringLiteral("/notes/ui/Sidebar.qml"), "import QtQuick\nItem {}\n");
         writeTextFile(userDir + QStringLiteral("/notes/manifest.json"),
                       "{"
@@ -96,7 +109,6 @@ private slots:
                       "\"ui\":{\"playerSidebar\":{\"title\":\"Notes\",\"qml\":\"ui/Sidebar.qml\",\"width\":360}}"
                       "}");
 
-        // Malformed traversal plugin should be ignored with warning
         writeTextFile(userDir + QStringLiteral("/evil/manifest.json"),
                       "{"
                       "\"id\":\"com.test.evil\","
@@ -116,7 +128,6 @@ private slots:
         PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
         pm.setDirectories(builtInDir, userDir, dataRoot);
 
-        // Theme switching + partial token inheritance + customOsdUrl
         QVERIFY(themeMgr.availableThemes().size() == 2);
         themeMgr.selectTheme(QStringLiteral("com.test.ocean"));
         QCOMPARE(themeMgr.tokens().value(QStringLiteral("bgCanvas")).toString(), QStringLiteral("#020A12"));
@@ -124,12 +135,10 @@ private slots:
         QCOMPARE(themeMgr.tokens().value(QStringLiteral("surfaceDialog")).toString(), QStringLiteral("#141416"));
         QVERIFY(themeMgr.customOsdUrl().endsWith(QStringLiteral("CustomOsd.qml")));
 
-        // Discovery warnings recorded evil plugin without crashing
         QCOMPARE(pm.discoveryWarnings().size(), 1);
         QCOMPARE(pm.plugins().size(), 1);
         QCOMPARE(pm.activeSidebars().size(), 1);
 
-        // PluginBridge settings, secret store, storage containment, and userDir
         auto *bridge = qobject_cast<PluginBridge *>(pm.bridgeForPlugin(QStringLiteral("com.test.notes")));
         QVERIFY(bridge != nullptr);
 
@@ -143,7 +152,6 @@ private slots:
         QCOMPARE(bridge->storage()->readJson(QStringLiteral("Arrival.json")).toMap().value(QStringLiteral("title")).toString(),
                  QStringLiteral("Arrival"));
 
-        // User-selected directory storage
         bridge->settings()->set(QStringLiteral("notesDir"), customNotesDir);
         QVERIFY(bridge->storage()->writeJson(QStringLiteral("Custom.json"),
                                              QVariantMap{{QStringLiteral("ok"), true}},
@@ -154,7 +162,6 @@ private slots:
         const QVariantMap shot = bridge->player()->captureScreenshot(QStringLiteral("shot.png"), true);
         QCOMPARE(shot.value(QStringLiteral("ok")).toBool(), false);
 
-        // Keybind dispatch & toggle disable
         QSignalSpy actSpy(bridge->actions(), &PluginActionsProxy::triggered);
         QVERIFY(pm.dispatchKeyEvent(Qt::Key_N, Qt::ControlModifier));
         QCOMPARE(actSpy.count(), 1);

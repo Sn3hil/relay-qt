@@ -29,9 +29,6 @@ QString movieGroupKey(const MovieItem &item) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// MovieListModel
-// ---------------------------------------------------------------------------
 MovieListModel::MovieListModel(QObject *parent)
     : QAbstractListModel(parent) {}
 
@@ -193,9 +190,6 @@ void MovieListModel::rebuildFiltered() {
     emit countChanged();
 }
 
-// ---------------------------------------------------------------------------
-// TvShowListModel
-// ---------------------------------------------------------------------------
 TvShowListModel::TvShowListModel(QObject *parent)
     : QAbstractListModel(parent) {}
 
@@ -274,9 +268,6 @@ void TvShowListModel::rebuildFiltered() {
     emit countChanged();
 }
 
-// ---------------------------------------------------------------------------
-// TvEpisodeListModel
-// ---------------------------------------------------------------------------
 TvEpisodeListModel::TvEpisodeListModel(QObject *parent)
     : QAbstractListModel(parent) {}
 
@@ -378,9 +369,6 @@ void TvEpisodeListModel::rebuildEpisodesForActiveSeason() {
     emit countChanged();
 }
 
-// ---------------------------------------------------------------------------
-// ContinueWatchingModel
-// ---------------------------------------------------------------------------
 ContinueWatchingModel::ContinueWatchingModel(QObject *parent)
     : QAbstractListModel(parent) {}
 

@@ -17,7 +17,6 @@ Item {
         anchors.fill: parent
         color: theme.bgCanvas
 
-        // Subtle radial ambient glow at top
         Rectangle {
             width: parent.width * 0.9
             height: 460
@@ -69,7 +68,6 @@ Item {
                 }
             }
 
-            // Server URL
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
@@ -110,7 +108,6 @@ Item {
                 }
             }
 
-            // Primary OAuth PKCE CTA
             Rectangle {
                 id: oauthBtn
                 Layout.fillWidth: true
@@ -156,7 +153,6 @@ Item {
                 }
             }
 
-            // Cancel link if waiting
             Text {
                 visible: authManager.busy
                 Layout.alignment: Qt.AlignHCenter
@@ -172,7 +168,6 @@ Item {
                 }
             }
 
-            // Toggle API key fallback
             Rectangle {
                 Layout.fillWidth: true
                 height: 1

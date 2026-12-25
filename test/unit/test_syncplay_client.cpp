@@ -115,7 +115,6 @@ private slots:
         ThemeManager themeMgr(&cfg);
         PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
 
-        // Built-in Syncplay plugin should be discovered and enabled by default
         auto *bridge = qobject_cast<PluginBridge *>(pm.bridgeForPlugin(QStringLiteral("relay.builtin.syncplay")));
         QVERIFY(bridge != nullptr);
 
@@ -133,7 +132,6 @@ private slots:
         QVERIFY(server.sawHello);
         QTRY_COMPARE(syncplay.participants().size(), 2);
 
-        // Chat round-trip
         QSignalSpy chatSpy(&syncplay, &SyncplayClient::chatMessagesChanged);
         syncplay.sendChat(QStringLiteral("starting now"));
         QTRY_COMPARE(server.lastChatSent, QStringLiteral("starting now"));
@@ -141,7 +139,6 @@ private slots:
         QCOMPARE(syncplay.chatMessages().last().toMap().value(QStringLiteral("sender")).toString(),
                  QStringLiteral("bob"));
 
-        // Remote state from another peer should unpause mpv without throwing errors
         server.sendJson(QJsonObject{{QStringLiteral("State"), QJsonObject{
             {QStringLiteral("ping"), QJsonObject{{QStringLiteral("latencyCalculation"), 1.0}}},
             {QStringLiteral("playstate"), QJsonObject{

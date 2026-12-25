@@ -43,7 +43,6 @@ public:
 
     mpv_handle *handle() const { return mpv_; }
 
-    // PlayerBackend interface
     void loadStream(const QString &url, double startSeconds) override;
     Q_INVOKABLE void play() override;
     Q_INVOKABLE void pause() override;

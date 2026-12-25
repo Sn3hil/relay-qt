@@ -151,7 +151,6 @@ Rectangle {
             }
         }
 
-        // Inline search expansion (smooth Apple slide/fade reveal)
         Rectangle {
             id: searchBox
             visible: width > 1 || root.searchExpanded
@@ -230,7 +229,6 @@ Rectangle {
             }
         }
 
-        // Material Search icon button
         Rectangle {
             id: searchBtn
             implicitWidth: Math.max(28, theme.sp(32))
@@ -285,7 +283,6 @@ Rectangle {
             }
         }
 
-        // Material Refresh icon button
         Rectangle {
             id: refreshBtn
             implicitWidth: Math.max(28, theme.sp(32))

@@ -60,7 +60,6 @@ ColumnLayout {
                 width: parent.width
                 spacing: 6
 
-                // Label + description
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 12
@@ -88,7 +87,6 @@ ColumnLayout {
                         }
                     }
 
-                    // Bool toggle inline
                     Rectangle {
                         visible: fieldType === "bool"
                         width: 44
@@ -116,7 +114,6 @@ ColumnLayout {
                     }
                 }
 
-                // String / Secret / Color text input
                 RowLayout {
                     visible: fieldType === "string" || fieldType === "secret" || fieldType === "color"
                     Layout.fillWidth: true
@@ -189,7 +186,6 @@ ColumnLayout {
                     }
                 }
 
-                // Int / Float stepper
                 RowLayout {
                     visible: fieldType === "int" || fieldType === "float"
                     spacing: 8
@@ -261,7 +257,6 @@ ColumnLayout {
                     }
                 }
 
-                // File / Directory picker
                 RowLayout {
                     visible: fieldType === "file" || fieldType === "directory"
                     Layout.fillWidth: true
@@ -313,7 +308,6 @@ ColumnLayout {
                     }
                 }
 
-                // Select dropdown
                 ColumnLayout {
                     visible: fieldType === "select"
                     Layout.fillWidth: true
@@ -407,7 +401,6 @@ ColumnLayout {
                     }
                 }
 
-                // Keybind recorder
                 RowLayout {
                     visible: fieldType === "keybind"
                     spacing: 8
