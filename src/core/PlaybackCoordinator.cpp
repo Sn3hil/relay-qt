@@ -44,7 +44,7 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
 
     connect(client_, &RelayClient::nextEpisodeFetched, this,
             [this](int accountId, int torrentId, int fileId, const NextEpisodeInfo &next) {
-                if (accountId != state_.accountId || torrentId != state_.torrentId ||
+                if (!isActive() || accountId != state_.accountId || torrentId != state_.torrentId ||
                     fileId != state_.fileId) {
                     return;
                 }
@@ -65,8 +65,12 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
                 }
             });
 
-    connect(client_, &RelayClient::requestFailed, this,
-            [this](const QString &op, int, const QString &msg) {
+    connect(client_, &RelayClient::playbackRequestFailed, this,
+            [this](const QString &op, int accountId, int torrentId, int fileId, int, const QString &msg) {
+                if (accountId != state_.accountId || torrentId != state_.torrentId ||
+                    fileId != state_.fileId) {
+                    return;
+                }
                 if (state_.phase == PlaybackPhase::ResolvingLink &&
                     (op == QLatin1String("requestCdnLink") || op == QLatin1String("fetchProgress"))) {
                     if (op == QLatin1String("fetchProgress")) {
@@ -77,7 +81,6 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
                         tryBeginStream();
                         return;
                     }
-                    state_.errorMessage = msg;
                     setPhase(PlaybackPhase::Error);
                     emit playbackError(msg);
                     return;
@@ -85,6 +88,7 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
                 if (op == QLatin1String("fetchNextEpisode")) {
                     prefetchInFlight_ = false;
                     jumpToNextOnFetch_ = false;
+                    state_.nextEpisodePrefetched = false;
                 }
             });
 
@@ -130,6 +134,7 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
     connect(backend_, &PlayerBackend::mediaEnded, this, [this]() {
         if (!isActive()) return;
         progressTimer_.stop();
+        jumpToNextOnFetch_ = false;
         flushProgress(true);
         if (hasNextEpisode()) {
             const NextEpisodeInfo next = *prefetchedNext_;
@@ -143,7 +148,8 @@ PlaybackCoordinator::PlaybackCoordinator(RelayClient *client,
     connect(backend_, &PlayerBackend::backendError, this, [this](const QString &msg) {
         if (!isActive()) return;
         progressTimer_.stop();
-        state_.errorMessage = msg;
+        jumpToNextOnFetch_ = false;
+        prefetchInFlight_ = false;
         setPhase(PlaybackPhase::Error);
         emit playbackError(msg);
     });
@@ -156,12 +162,13 @@ void PlaybackCoordinator::setProgressReportIntervalMs(int ms) {
 void PlaybackCoordinator::startPlayback(const PlayRequest &request) {
     if (isActive() && state_.phase != PlaybackPhase::ResolvingLink) {
         progressTimer_.stop();
-        flushProgress(false);
+        if (state_.phase != PlaybackPhase::LoadingMedia) {
+            flushProgress(false);
+        }
         backend_->stop();
     }
 
     resetSessionFields();
-    ++activeSessionToken_;
 
     currentRequest_ = request;
     state_.mediaKind = request.kind;
@@ -178,7 +185,9 @@ void PlaybackCoordinator::startPlayback(const PlayRequest &request) {
 void PlaybackCoordinator::stopPlayback() {
     if (!isActive()) return;
     progressTimer_.stop();
-    flushProgress(false);
+    if (state_.phase != PlaybackPhase::ResolvingLink && state_.phase != PlaybackPhase::LoadingMedia) {
+        flushProgress(false);
+    }
     backend_->stop();
     resetSessionFields();
     currentRequest_ = PlayRequest{};
@@ -250,11 +259,17 @@ void PlaybackCoordinator::tryBeginStream() {
 void PlaybackCoordinator::flushProgress(bool forceCompleted) {
     if (state_.accountId <= 0) return;
 
-    const double pos = backend_->position() > 0.0 ? backend_->position() : state_.positionSeconds;
-    const double dur = backend_->duration() > 0.0 ? backend_->duration() : state_.durationSeconds;
+    const double backendPos = backend_->position();
+    const double backendDur = backend_->duration();
+    const double pos = (std::isfinite(backendPos) && backendPos > 0.0) ? backendPos : state_.positionSeconds;
+    const double dur = (std::isfinite(backendDur) && backendDur > 0.0) ? backendDur : state_.durationSeconds;
+    if (!std::isfinite(pos) || pos < 0.0 || !std::isfinite(dur) || dur < 0.0) return;
     const bool completed = forceCompleted || shouldMarkCompleted(pos, dur);
 
     if (state_.completedReported && completed) return;
+    if (!completed && state_.completedReported) {
+        state_.completedReported = false;
+    }
     if (!forceCompleted && std::abs(pos - lastReportedPosition_) < 1.0 && !completed) {
         return;
     }
@@ -304,7 +319,11 @@ void PlaybackCoordinator::startPrefetchNextEpisode() {
 }
 
 void PlaybackCoordinator::loadNextEpisodeData(const NextEpisodeInfo &next) {
-    ++activeSessionToken_;
+    if (next.url.trimmed().isEmpty()) {
+        setPhase(PlaybackPhase::Error);
+        emit playbackError(QStringLiteral("Next episode is missing a stream URL."));
+        return;
+    }
     currentRequest_.kind = MediaKind::TvEpisode;
     currentRequest_.accountId = next.accountId;
     currentRequest_.torrentId = next.torrentId;
@@ -333,10 +352,31 @@ void PlaybackCoordinator::loadNextEpisodeData(const NextEpisodeInfo &next) {
     emit nextEpisodeChanged();
     emit mediaMetadataChanged();
 
-    bool ok = false;
-    const double startSec = next.startTime == QLatin1String("00:00") ? 0.0 : next.startTime.toDouble(&ok);
+    double startSec = 0.0;
+    const QString st = next.startTime.trimmed();
+    if (st.contains(QLatin1Char(':'))) {
+        const QStringList parts = st.split(QLatin1Char(':'));
+        bool valid = (parts.size() == 2 || parts.size() == 3);
+        double accum = 0.0;
+        for (const QString &p : parts) {
+            bool okPart = false;
+            const int v = p.toInt(&okPart);
+            if (!okPart || v < 0) {
+                valid = false;
+                break;
+            }
+            accum = accum * 60.0 + v;
+        }
+        if (valid) startSec = accum;
+    } else {
+        bool ok = false;
+        const double parsed = st.toDouble(&ok);
+        if (ok && std::isfinite(parsed) && parsed > 0.0) {
+            startSec = parsed;
+        }
+    }
     setPhase(PlaybackPhase::LoadingMedia);
-    backend_->loadStream(next.url, ok ? startSec : 0.0);
+    backend_->loadStream(next.url, startSec);
 }
 
 }

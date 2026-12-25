@@ -16,7 +16,7 @@
       "surfaceBorder": "#2D3C5C",
       "surfaceDialogBorder": "#324264",
       "surfaceBorderStrong": "#5C79B5",
-      "navPillBg": "#B8CCE84D",
+      "navPillBg": "#4DB8CCE8",
       "navActivePill": "#09101E",
       "navActiveText": "#FFFFFF",
       "navInactiveText": "#0A101C",
@@ -24,7 +24,6 @@
       "primaryCtaFg": "#060911",
       "accent": "#7CC4FF",
       "osdBg": "#CC0E1422",
-      "osdBorder": "#324264",
       "osdAccent": "#7CC4FF"
     }
   }

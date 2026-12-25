@@ -4,7 +4,6 @@
 #include <QNetworkReply>
 #include <QObject>
 #include <QPointer>
-#include <QQueue>
 #include <QString>
 #include <QUrl>
 
@@ -24,16 +23,11 @@ public:
     static QString defaultThumbnailsDir();
     static QString hashForUrl(const QUrl &url);
 
-    QString cacheDirectory() const { return cacheDir_; }
-
     QString cachedFilePath(const QUrl &url) const;
 
     quint64 nextRequestId() { return ++nextId_; }
     Q_INVOKABLE void requestThumbnail(quint64 requestId, const QUrl &url);
     Q_INVOKABLE void cancelRequest(quint64 requestId);
-
-    int pendingCount() const { return pendingQueue_.size(); }
-    bool isFetching() const { return currentReply_ != nullptr; }
 
 signals:
     void thumbnailReady(quint64 requestId, bool ok, const QString &localFilePath, const QString &error);
@@ -47,11 +41,10 @@ private:
 
     void processNext();
     static QString detectExtension(const QUrl &url, const QByteArray &contentType, const QByteArray &data);
-    static bool looksLikeImage(const QByteArray &contentType, const QByteArray &data);
+    static bool looksLikeImage(const QByteArray &data);
 
     QString cacheDir_;
     QNetworkAccessManager *nam_ = nullptr;
-    bool ownsNam_ = false;
     std::atomic<quint64> nextId_{0};
 
     QList<PendingItem> pendingQueue_;

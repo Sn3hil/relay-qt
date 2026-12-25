@@ -31,21 +31,41 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        if (!pluginApi) return;
+    property bool _playerInitialized: false
+
+    onPluginApiChanged: initializeFromApi()
+    Component.onCompleted: initializeFromApi()
+
+    function initializeFromApi() {
+        if (!pluginApi || _playerInitialized) return;
+        _playerInitialized = true;
         client.attachPlayer(pluginApi.player);
+        roomInput.text = pluginApi.settings.get("room") || "";
         if (pluginApi.settings.get("autoConnect") === true) {
             connectWithSettings();
         }
     }
 
+    Connections {
+        target: pluginApi ? pluginApi.settings : null
+        function onChanged(key, value) {
+            if (key === "room" && !roomInput.activeFocus) {
+                roomInput.text = value ? String(value) : "";
+            }
+        }
+    }
+
     function connectWithSettings() {
         if (!pluginApi) return;
+        var typedRoom = roomInput.text.trim();
+        if (typedRoom.length > 0 && typedRoom !== (pluginApi.settings.get("room") || "")) {
+            pluginApi.settings.set("room", typedRoom);
+        }
         var host = pluginApi.settings.get("host") || "syncplay.pl";
         var port = Number(pluginApi.settings.get("port") || 8999);
         var tls = Boolean(pluginApi.settings.get("useTls"));
         var user = pluginApi.settings.get("username") || "relay-user";
-        var room = pluginApi.settings.get("room") || "relay-room";
+        var room = typedRoom.length > 0 ? typedRoom : (pluginApi.settings.get("room") || "relay-room");
         var pass = pluginApi.settings.get("password") || "";
         client.connectToServer(host, port, tls, user, room, pass);
     }
@@ -117,7 +137,7 @@ Item {
         }
 
         ColumnLayout {
-            visible: !client.connected
+            visible: !client.connected && !client.connecting
             Layout.fillWidth: true
             spacing: 6
 
@@ -128,14 +148,16 @@ Item {
                 color: root.bgElevated
                 border.color: root.borderCol
                 border.width: 1
+                clip: true
                 TextInput {
+                    id: roomInput
                     anchors.fill: parent
                     anchors.margins: 8
+                    clip: true
                     verticalAlignment: TextInput.AlignVCenter
                     color: root.textPrimary
                     font.pixelSize: 12
-                    text: pluginApi ? (pluginApi.settings.get("room") || "") : ""
-                    onEditingFinished: if (pluginApi) pluginApi.settings.set("room", text)
+                    onEditingFinished: if (pluginApi) pluginApi.settings.set("room", text.trim())
                     Text {
                         anchors.fill: parent
                         verticalAlignment: TextInput.AlignVCenter
@@ -172,11 +194,13 @@ Item {
                     anchors.leftMargin: 8
                     anchors.rightMargin: 8
                     Text {
+                        Layout.maximumWidth: parent.width * 0.55
                         text: modelData.username + (modelData.isSelf ? " (you)" : "")
                         textFormat: Text.PlainText
                         color: root.textPrimary
                         font.pixelSize: 12
                         font.bold: modelData.isSelf
+                        elide: Text.ElideRight
                     }
                     Text {
                         Layout.fillWidth: true
@@ -237,6 +261,7 @@ Item {
                 id: chatInput
                 anchors.fill: parent
                 anchors.margins: 10
+                clip: true
                 verticalAlignment: TextInput.AlignVCenter
                 color: root.textPrimary
                 font.pixelSize: 13

@@ -34,7 +34,6 @@ PluginManager::PluginManager(relay::core::Config *config,
     , pluginDataRoot_(defaultPluginDataRoot()) {
     if (!nam_) {
         nam_ = new QNetworkAccessManager(this);
-        ownsNam_ = true;
     }
     reloadPlugins();
 }
@@ -93,8 +92,17 @@ void PluginManager::scanDirectory(const QString &dirPath,
         PluginManifest manifest;
         QString err;
         if (!parsePluginManifest(fullPath, isBuiltin, &manifest, &err)) {
-            discoveryWarnings_.append(err);
+            baseDiscoveryWarnings_.append(err);
             qCWarning(relayPlugin) << err;
+            continue;
+        }
+        if (byId.contains(manifest.id)) {
+            const PluginManifest &existing = byId.value(manifest.id);
+            const QString warn = existing.isBuiltin
+                ? QStringLiteral("Ignored plugin '%1' in %2: cannot override built-in plugin ID").arg(manifest.id, fullPath)
+                : QStringLiteral("Ignored duplicate plugin '%1' in %2").arg(manifest.id, fullPath);
+            baseDiscoveryWarnings_.append(warn);
+            qCWarning(relayPlugin) << warn;
             continue;
         }
         byId.insert(manifest.id, std::move(manifest));
@@ -103,6 +111,8 @@ void PluginManager::scanDirectory(const QString &dirPath,
 
 void PluginManager::reloadPlugins() {
     stopAllSidecars();
+    baseDiscoveryWarnings_.clear();
+    sidecarWarnings_.clear();
     discoveryWarnings_.clear();
     QHash<QString, PluginManifest> byId;
     scanDirectory(builtInPluginsDir_, true, byId);
@@ -146,7 +156,7 @@ void PluginManager::rebuildPluginState() {
             QString settingsQmlUrl;
             if (!m.settingsQmlRelPath.isEmpty()) {
                 const QString abs = resolveContainedPath(m.rootDir, m.settingsQmlRelPath);
-                if (!abs.isEmpty() && QFileInfo::exists(abs)) {
+                if (!abs.isEmpty() && QFileInfo(abs).isFile()) {
                     settingsQmlUrl = QUrl::fromLocalFile(abs).toString();
                 }
             }
@@ -176,7 +186,7 @@ void PluginManager::rebuildPluginState() {
 
         if (m.playerSidebar.present && m.permissions.contains(QStringLiteral("ui.playerSidebar"))) {
             const QString abs = resolveContainedPath(m.rootDir, m.playerSidebar.qmlRelPath);
-            if (!abs.isEmpty() && QFileInfo::exists(abs)) {
+            if (!abs.isEmpty() && QFileInfo(abs).isFile()) {
                 activeSidebars_.append(QVariantMap{
                     {QStringLiteral("pluginId"), m.id},
                     {QStringLiteral("title"), m.playerSidebar.title},
@@ -188,7 +198,7 @@ void PluginManager::rebuildPluginState() {
 
         if (m.osdOverlay.present && m.permissions.contains(QStringLiteral("ui.osd"))) {
             const QString abs = resolveContainedPath(m.rootDir, m.osdOverlay.qmlRelPath);
-            if (!abs.isEmpty() && QFileInfo::exists(abs)) {
+            if (!abs.isEmpty() && QFileInfo(abs).isFile()) {
                 activeOsdOverlays_.append(QVariantMap{
                     {QStringLiteral("pluginId"), m.id},
                     {QStringLiteral("qmlUrl"), QUrl::fromLocalFile(abs).toString()},
@@ -199,7 +209,7 @@ void PluginManager::rebuildPluginState() {
 
         if (!m.entryQmlRelPath.isEmpty()) {
             const QString abs = resolveContainedPath(m.rootDir, m.entryQmlRelPath);
-            if (!abs.isEmpty() && QFileInfo::exists(abs)) {
+            if (!abs.isEmpty() && QFileInfo(abs).isFile()) {
                 activeEntryPlugins_.append(QVariantMap{
                     {QStringLiteral("pluginId"), m.id},
                     {QStringLiteral("qmlUrl"), QUrl::fromLocalFile(abs).toString()},
@@ -209,22 +219,31 @@ void PluginManager::rebuildPluginState() {
     }
 
     syncSidecarProcesses();
+    discoveryWarnings_ = baseDiscoveryWarnings_ + sidecarWarnings_;
     emit activePluginsChanged();
+}
+
+void PluginManager::stopSidecarProcess(QProcess *proc) {
+    if (!proc) return;
+    proc->disconnect();
+    if (proc->state() != QProcess::NotRunning) {
+        proc->terminate();
+        if (!proc->waitForFinished(1000)) {
+            proc->kill();
+        }
+    }
+    proc->deleteLater();
 }
 
 void PluginManager::stopAllSidecars() {
     for (QProcess *proc : std::as_const(sidecarProcesses_)) {
-        if (!proc) continue;
-        if (proc->state() != QProcess::NotRunning) {
-            proc->terminate();
-            if (!proc->waitForFinished(1000)) proc->kill();
-        }
-        proc->deleteLater();
+        stopSidecarProcess(proc);
     }
     sidecarProcesses_.clear();
 }
 
 void PluginManager::syncSidecarProcesses() {
+    sidecarWarnings_.clear();
     QSet<QString> desired;
     for (const PluginManifest &m : std::as_const(manifests_)) {
         if (m.type != QLatin1String("sidecar") || !isPluginEnabled(m.id)) continue;
@@ -241,13 +260,14 @@ void PluginManager::syncSidecarProcesses() {
             program = QStandardPaths::findExecutable(m.sidecarCommand);
         }
         if (program.isEmpty()) {
-            discoveryWarnings_.append(
+            sidecarWarnings_.append(
                 QStringLiteral("Sidecar '%1' executable not found: %2").arg(m.id, m.sidecarCommand));
             continue;
         }
 
         auto *proc = new QProcess(this);
         proc->setWorkingDirectory(m.rootDir);
+        proc->setProcessChannelMode(QProcess::ForwardedErrorChannel);
         const QString pluginId = m.id;
         connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, pluginId]() {
             while (proc->canReadLine()) {
@@ -259,11 +279,17 @@ void PluginManager::syncSidecarProcesses() {
                 }
             }
         });
+        connect(proc, &QProcess::finished, this, [this, proc, pluginId](int, QProcess::ExitStatus) {
+            if (sidecarProcesses_.value(pluginId) == proc) {
+                sidecarProcesses_.remove(pluginId);
+            }
+            proc->deleteLater();
+        });
         proc->start(program, m.sidecarArgs);
         if (proc->waitForStarted(1500)) {
             sidecarProcesses_.insert(m.id, proc);
         } else {
-            discoveryWarnings_.append(
+            sidecarWarnings_.append(
                 QStringLiteral("Sidecar '%1' failed to start: %2").arg(m.id, proc->errorString()));
             proc->deleteLater();
         }
@@ -272,11 +298,7 @@ void PluginManager::syncSidecarProcesses() {
     const QStringList runningIds = sidecarProcesses_.keys();
     for (const QString &id : runningIds) {
         if (!desired.contains(id)) {
-            if (QProcess *proc = sidecarProcesses_.take(id)) {
-                proc->terminate();
-                if (!proc->waitForFinished(1000)) proc->kill();
-                proc->deleteLater();
-            }
+            stopSidecarProcess(sidecarProcesses_.take(id));
         }
     }
 }
@@ -318,7 +340,11 @@ QObject *PluginManager::bridgeForPlugin(const QString &pluginId) {
 
     for (const PluginManifest &m : std::as_const(manifests_)) {
         if (m.id == pluginId) {
-            const QString dataDir = QDir(pluginDataRoot_).filePath(m.id);
+            const QString dataDir = resolveContainedPath(pluginDataRoot_, m.id);
+            if (dataDir.isEmpty()) {
+                qCWarning(relayPlugin) << "Refusing unsafe plugin data directory for id" << m.id;
+                return nullptr;
+            }
             auto *bridge = new PluginBridge(m, dataDir, config_, secrets_, playback_, mpv_, app_, nam_, this);
             connect(bridge->ui(), &PluginUiProxy::sidebarVisibilityRequested,
                     this, &PluginManager::sidebarVisibilityRequested);
@@ -330,6 +356,11 @@ QObject *PluginManager::bridgeForPlugin(const QString &pluginId) {
 }
 
 bool PluginManager::dispatchKeyEvent(int qtKey, int qtModifiers) {
+    if (qtKey == Qt::Key_Control || qtKey == Qt::Key_Shift || qtKey == Qt::Key_Alt ||
+        qtKey == Qt::Key_Meta || qtKey == Qt::Key_Super_L || qtKey == Qt::Key_Super_R ||
+        qtKey == 0) {
+        return false;
+    }
     const Qt::KeyboardModifiers mods(qtModifiers & ~Qt::KeypadModifier);
     const QKeySequence pressed(QKeyCombination(mods, static_cast<Qt::Key>(qtKey)));
     if (pressed.isEmpty()) return false;

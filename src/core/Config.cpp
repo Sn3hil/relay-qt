@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 
 namespace relay::core {
 
@@ -33,9 +34,9 @@ QString Config::normalizeServerUrl(const QString &rawUrl) {
     if (trimmed.isEmpty()) {
         return {};
     }
-    const QUrl url(trimmed);
+    const QUrl url(trimmed, QUrl::StrictMode);
     if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")) ||
-        url.host().isEmpty()) {
+        url.host().isEmpty() || !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment()) {
         return {};
     }
     return url.toString(QUrl::StripTrailingSlash);
@@ -98,7 +99,8 @@ bool Config::load() {
         themeId_ = theme;
     }
     if (root.contains(QStringLiteral("uiScale"))) {
-        uiScale_ = std::clamp(root.value(QStringLiteral("uiScale")).toDouble(1.0), 0.75, 1.50);
+        const double rawScale = root.value(QStringLiteral("uiScale")).toDouble(1.0);
+        uiScale_ = std::isfinite(rawScale) ? std::clamp(rawScale, 0.75, 1.50) : 1.0;
     }
 
     const QJsonObject mpv = root.value(QStringLiteral("mpv")).toObject();
@@ -182,7 +184,6 @@ void Config::setAuthMethod(AuthMethod method) {
     if (method == authMethod_) return;
     authMethod_ = method;
     save();
-    emit authMethodChanged();
 }
 
 void Config::setThemeId(const QString &id) {
@@ -194,6 +195,7 @@ void Config::setThemeId(const QString &id) {
 }
 
 void Config::setUiScale(double scale) {
+    if (!std::isfinite(scale)) return;
     const double clamped = std::clamp(scale, 0.75, 1.50);
     if (qFuzzyCompare(clamped, uiScale_)) return;
     uiScale_ = clamped;
@@ -258,8 +260,14 @@ void Config::setMpvAudioLang(const QString &langs) {
 }
 
 void Config::setMpvExtraOptions(const QStringList &options) {
-    if (options == mpvExtraOptions_) return;
-    mpvExtraOptions_ = options;
+    QStringList cleaned;
+    cleaned.reserve(options.size());
+    for (const QString &line : options) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) cleaned.append(trimmed);
+    }
+    if (cleaned == mpvExtraOptions_) return;
+    mpvExtraOptions_ = cleaned;
     save();
     emit mpvConfigChanged();
 }
@@ -275,17 +283,10 @@ void Config::setPluginEnabled(const QString &pluginId, bool enabled) {
     }
     enabledPlugins_.insert(pluginId, enabled);
     save();
-    emit pluginEnabledChanged(pluginId, enabled);
 }
 
 QJsonObject Config::pluginSettings(const QString &pluginId) const {
     return pluginSettings_.value(pluginId).toObject();
-}
-
-void Config::setPluginSettings(const QString &pluginId, const QJsonObject &settings) {
-    pluginSettings_.insert(pluginId, settings);
-    save();
-    emit pluginSettingsChanged(pluginId);
 }
 
 void Config::setPluginSettingValue(const QString &pluginId, const QString &key, const QJsonValue &value) {
@@ -294,7 +295,6 @@ void Config::setPluginSettingValue(const QString &pluginId, const QString &key, 
     obj.insert(key, value);
     pluginSettings_.insert(pluginId, obj);
     save();
-    emit pluginSettingsChanged(pluginId);
 }
 
 }

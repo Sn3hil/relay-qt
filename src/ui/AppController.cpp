@@ -1,7 +1,5 @@
 #include "ui/AppController.h"
-#include "core/Log.h"
 
-#include <QClipboard>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -28,7 +26,8 @@ QString inferQualityBadge(const QString &name) {
     return QStringLiteral("HD");
 }
 
-QVariantList serializeVersions(const QList<relay::core::MovieItem> &versions) {
+template <typename T>
+QVariantList serializeVersions(const QList<T> &versions) {
     QVariantList out;
     out.reserve(versions.size());
     for (const auto &v : versions) {
@@ -125,44 +124,57 @@ AppController::AppController(relay::core::Config *config,
     });
 
     connect(playback_, &relay::core::PlaybackCoordinator::stateChanged, this, [this]() {
-        if (!playback_->isActive() && auth_->isAuthenticated()) {
+        const bool active = playback_->isActive();
+        if (wasPlaybackActive_ && !active && auth_->isAuthenticated()) {
             client_->fetchContinueWatching();
         }
+        wasPlaybackActive_ = active;
     });
 
     connect(client_, &relay::core::RelayClient::continueWatchingFetched, this,
             [this](const QList<relay::core::ContinueWatchingItem> &items, bool fromCache) {
                 if (!fromCache || continueWatchingModel_.rowCount() != items.size()) {
-                    if (!fromCache && pendingLibraryRequests_ > 0) anyLibraryDiff_ = true;
+                    if (!fromCache && !pendingLibraryOps_.isEmpty()) anyLibraryDiff_ = true;
                     continueWatchingModel_.setItems(items);
                 }
-                decrementLibraryPending();
+                if (!emittingSnapshots_) {
+                    completeLibraryOp(QStringLiteral("fetchContinueWatching"));
+                }
             });
 
     connect(client_, &relay::core::RelayClient::moviesFetched, this,
             [this](const QList<relay::core::MovieItem> &items, bool fromCache) {
                 if (!fromCache || !moviesLoaded_) {
-                    if (!fromCache && pendingLibraryRequests_ > 0) anyLibraryDiff_ = true;
+                    if (!fromCache && !pendingLibraryOps_.isEmpty()) anyLibraryDiff_ = true;
                     moviesLoaded_ = true;
                     moviesModel_.setItems(items);
                     rebuildRandomCatalog();
                 }
-                decrementLibraryPending();
+                if (!emittingSnapshots_) {
+                    completeLibraryOp(QStringLiteral("fetchMovies"));
+                }
             });
 
     connect(client_, &relay::core::RelayClient::tvShowsFetched, this,
             [this](const QList<relay::core::TvShowSummary> &shows, bool fromCache) {
                 if (!fromCache || !tvShowsLoaded_) {
-                    if (!fromCache && pendingLibraryRequests_ > 0) anyLibraryDiff_ = true;
+                    if (!fromCache && !pendingLibraryOps_.isEmpty()) anyLibraryDiff_ = true;
                     tvShowsLoaded_ = true;
                     tvShowsModel_.setShows(shows);
                     rebuildRandomCatalog();
                 }
-                decrementLibraryPending();
+                if (!emittingSnapshots_) {
+                    completeLibraryOp(QStringLiteral("fetchTvShows"));
+                }
             });
 
     connect(client_, &relay::core::RelayClient::tvShowDetailsFetched, this,
             [this](const relay::core::TvShowDetails &details, bool) {
+                if (selectedShowTitle_.isEmpty() ||
+                    (!details.showTitle.isEmpty() &&
+                     details.showTitle.compare(selectedShowTitle_, Qt::CaseInsensitive) != 0)) {
+                    return;
+                }
                 selectedShowTitle_ = details.showTitle;
                 selectedShowPosterUrl_ = details.posterUrl;
                 selectedShowBackdropUrl_ = details.backdropUrl;
@@ -173,42 +185,16 @@ AppController::AppController(relay::core::Config *config,
                 for (int s : episodesModel_.availableSeasons()) {
                     selectedShowSeasons_.append(s);
                 }
-                loadingShowDetails_ = false;
                 emit selectedShowChanged();
-            });
-
-    connect(client_, &relay::core::RelayClient::cdnLinkReady, this,
-            [this](int accountId, int torrentId, int fileId, const QString &url) {
-                if (!pendingCopyTarget_.has_value()) return;
-                if (pendingCopyTarget_->accountId == accountId &&
-                    pendingCopyTarget_->torrentId == torrentId &&
-                    pendingCopyTarget_->fileId == fileId) {
-                    pendingCopyTarget_.reset();
-                    if (QClipboard *cb = QGuiApplication::clipboard()) {
-                        cb->setText(url);
-                        showToast(QStringLiteral("Stream URL copied to clipboard"), QStringLiteral("info"));
-                    }
-                }
-            });
-
-    connect(client_, &relay::core::RelayClient::continueWatchingCompleted, this,
-            [this](int, int, int) {
-                client_->fetchContinueWatching();
-                showToast(QStringLiteral("Marked as watched"), QStringLiteral("info"));
             });
 
     connect(client_, &relay::core::RelayClient::requestFailed, this,
             [this](const QString &op, int, const QString &msg) {
                 if (op == QLatin1String("fetchContinueWatching") ||
                     op == QLatin1String("fetchMovies") || op == QLatin1String("fetchTvShows")) {
-                    decrementLibraryPending();
-                } else if (op == QLatin1String("fetchTvShowDetails")) {
-                    loadingShowDetails_ = false;
-                    emit selectedShowChanged();
-                } else if (op == QLatin1String("requestCdnLink") && pendingCopyTarget_.has_value()) {
-                    pendingCopyTarget_.reset();
+                    completeLibraryOp(op);
                 }
-                if (op != QLatin1String("fetchProgress")) {
+                if (op != QLatin1String("fetchProgress") && op != QLatin1String("requestCdnLink")) {
                     showToast(msg, QStringLiteral("error"));
                 }
             });
@@ -220,19 +206,19 @@ void AppController::refreshLibrary(bool manual) {
     manualRefreshInFlight_ = manual;
     anyLibraryDiff_ = false;
 
-    // Emit local disk snapshots immediately before setting pendingLibraryRequests_
-    // so cached cards appear right away while API checks for diffs.
+    emittingSnapshots_ = true;
     client_->emitCachedLibrarySnapshots();
+    emittingSnapshots_ = false;
 
-    pendingLibraryRequests_ = 3;
+    pendingLibraryOps_ = {
+        QStringLiteral("fetchContinueWatching"),
+        QStringLiteral("fetchMovies"),
+        QStringLiteral("fetchTvShows"),
+    };
     emit loadingLibraryChanged();
     client_->fetchContinueWatching();
     client_->fetchMovies();
     client_->fetchTvShows();
-}
-
-void AppController::reshuffleHome() {
-    rebuildRandomCatalog();
 }
 
 void AppController::adjustUiScale(double delta) {
@@ -256,7 +242,7 @@ bool AppController::eventFilter(QObject *watched, QEvent *event) {
             int delta = we->angleDelta().y();
             if (delta == 0) delta = we->angleDelta().x();
             if (delta == 0 && !we->pixelDelta().isNull()) {
-                delta = we->pixelDelta().y() * 4;
+                delta = (we->pixelDelta().y() != 0 ? we->pixelDelta().y() : we->pixelDelta().x()) * 4;
             }
             if (delta != 0) {
                 wheelDeltaAccumulator_ += delta;
@@ -278,20 +264,25 @@ bool AppController::eventFilter(QObject *watched, QEvent *event) {
         auto *ke = static_cast<QKeyEvent *>(event);
         const Qt::KeyboardModifiers mods = ke->modifiers();
         if ((mods & Qt::ControlModifier) && !(mods & Qt::AltModifier) && !(mods & Qt::MetaModifier)) {
-            if (ke->key() == Qt::Key_Plus || ke->key() == Qt::Key_Equal) {
-                adjustUiScale(0.05);
-                ke->accept();
-                return true;
-            }
-            if (ke->key() == Qt::Key_Minus || ke->key() == Qt::Key_Underscore) {
-                adjustUiScale(-0.05);
-                ke->accept();
-                return true;
-            }
-            if (ke->key() == Qt::Key_0) {
-                resetUiScale();
-                ke->accept();
-                return true;
+            QObject *focusObj = QGuiApplication::focusObject();
+            const bool inTextField = focusObj && (focusObj->inherits("QQuickTextInput") ||
+                                                  focusObj->inherits("QQuickTextEdit"));
+            if (!inTextField) {
+                if (ke->key() == Qt::Key_Plus || ke->key() == Qt::Key_Equal) {
+                    adjustUiScale(0.05);
+                    ke->accept();
+                    return true;
+                }
+                if (ke->key() == Qt::Key_Minus || ke->key() == Qt::Key_Underscore) {
+                    adjustUiScale(-0.05);
+                    ke->accept();
+                    return true;
+                }
+                if (ke->key() == Qt::Key_0) {
+                    resetUiScale();
+                    ke->accept();
+                    return true;
+                }
             }
         }
     }
@@ -303,9 +294,10 @@ QString AppController::thumbnailSource(const QString &url,
                                        int targetWidth,
                                        int targetHeight) const {
     if (url.isEmpty()) return {};
-    const bool isHttp = url.startsWith(QLatin1String("http://")) || url.startsWith(QLatin1String("https://"));
-    const bool isLocal = url.startsWith(QLatin1String("file://"));
-    if (!isHttp && !(isLocal && cornerRadius > 0.0)) {
+    const bool isHttp = url.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                        url.startsWith(QLatin1String("https://"), Qt::CaseInsensitive);
+    const bool isLocal = url.startsWith(QLatin1String("file://"), Qt::CaseInsensitive);
+    if (!isHttp && !(isLocal && cornerRadius > 0.0 && targetWidth > 0 && targetHeight > 0)) {
         return url;
     }
 
@@ -325,9 +317,9 @@ QString AppController::thumbnailSource(const QString &url,
 
 void AppController::openShowDetails(const QString &showTitle, const QString &startYear) {
     if (showTitle.isEmpty()) return;
+    clearSelectedShow();
     selectedShowTitle_ = showTitle;
     selectedShowYear_ = startYear;
-    loadingShowDetails_ = true;
     emit selectedShowChanged();
     client_->fetchTvShowDetails(showTitle);
 }
@@ -336,12 +328,12 @@ QVariantMap AppController::movieByKey(const QString &groupKey) const {
     return moviesModel_.getByGroupKey(groupKey);
 }
 
-QVariantList AppController::movieVersionsForRow(int row) const {
-    return serializeVersions(moviesModel_.versionsForGroup(row));
-}
-
 QVariantList AppController::movieVersionsForKey(const QString &groupKey) const {
     return serializeVersions(moviesModel_.versionsForGroupKey(groupKey));
+}
+
+QVariantList AppController::episodeVersionsForRow(int row) const {
+    return serializeVersions(episodesModel_.versionsForRow(row));
 }
 
 void AppController::playMovieVersion(int accountId,
@@ -409,15 +401,6 @@ void AppController::playContinueWatching(int accountId,
     }
 }
 
-void AppController::copyCdnLink(int accountId, int torrentId, int fileId) {
-    pendingCopyTarget_ = CopyTarget{accountId, torrentId, fileId};
-    client_->requestCdnLink(accountId, torrentId, fileId);
-}
-
-void AppController::markCompleted(int accountId, int torrentId, int fileId) {
-    client_->markContinueWatchingComplete(accountId, torrentId, fileId);
-}
-
 void AppController::showToast(const QString &message, const QString &level) {
     toastMessage_ = message;
     toastLevel_ = level;
@@ -425,10 +408,13 @@ void AppController::showToast(const QString &message, const QString &level) {
     emit toastChanged();
     if (toastVisible_) {
         toastTimer_.start();
+    } else {
+        toastTimer_.stop();
     }
 }
 
 void AppController::dismissToast() {
+    toastTimer_.stop();
     if (!toastVisible_) return;
     toastVisible_ = false;
     emit toastChanged();
@@ -451,19 +437,32 @@ QString AppController::formatDuration(double seconds) {
     return QStringLiteral("%1:%2").arg(mins, 2, 10, QLatin1Char('0')).arg(secs, 2, 10, QLatin1Char('0'));
 }
 
-void AppController::decrementLibraryPending() {
-    if (pendingLibraryRequests_ > 0) {
-        --pendingLibraryRequests_;
-        if (pendingLibraryRequests_ == 0) {
-            emit loadingLibraryChanged();
-            if (manualRefreshInFlight_) {
-                manualRefreshInFlight_ = false;
-                showToast(anyLibraryDiff_ ? QStringLiteral("Library updated")
-                                          : QStringLiteral("Library is up to date"),
-                          QStringLiteral("info"));
-            }
+QString AppController::localPathFromUrl(const QUrl &url) {
+    if (!url.isValid()) return {};
+    return url.isLocalFile() ? url.toLocalFile() : url.toString();
+}
+
+void AppController::completeLibraryOp(const QString &op) {
+    if (!pendingLibraryOps_.remove(op)) return;
+    if (pendingLibraryOps_.isEmpty()) {
+        emit loadingLibraryChanged();
+        if (manualRefreshInFlight_) {
+            manualRefreshInFlight_ = false;
+            showToast(anyLibraryDiff_ ? QStringLiteral("Library updated")
+                                      : QStringLiteral("Library is up to date"),
+                      QStringLiteral("info"));
         }
     }
+}
+
+void AppController::clearSelectedShow() {
+    selectedShowTitle_.clear();
+    selectedShowPosterUrl_.clear();
+    selectedShowBackdropUrl_.clear();
+    selectedShowOverview_.clear();
+    selectedShowYear_.clear();
+    selectedShowSeasons_.clear();
+    episodesModel_.setShowDetails(relay::core::TvShowDetails{});
 }
 
 void AppController::rebuildRandomCatalog() {
@@ -524,7 +523,7 @@ void AppController::rebuildRandomCatalog() {
 }
 
 void AppController::clearLibraryState() {
-    pendingLibraryRequests_ = 0;
+    pendingLibraryOps_.clear();
     manualRefreshInFlight_ = false;
     anyLibraryDiff_ = false;
     moviesLoaded_ = false;
@@ -532,69 +531,15 @@ void AppController::clearLibraryState() {
     continueWatchingModel_.setItems({});
     moviesModel_.setItems({});
     tvShowsModel_.setShows({});
+    clearSelectedShow();
     heroHome_.clear();
     heroMovies_.clear();
     heroShows_.clear();
     homeMovies_.clear();
     homeShows_.clear();
+    emit selectedShowChanged();
     emit homeAndHeroChanged();
     emit loadingLibraryChanged();
-}
-
-QVariantList serializeVersions(const QList<relay::core::MovieItem> &versions) {
-    QVariantList out;
-    out.reserve(versions.size());
-    for (const auto &v : versions) {
-        QVariantMap entry;
-        entry.insert(QStringLiteral("accountId"), v.accountId);
-        entry.insert(QStringLiteral("torrentId"), v.torrentId);
-        entry.insert(QStringLiteral("fileId"), v.fileId);
-        entry.insert(QStringLiteral("label"), v.shortName.isEmpty() ? v.filename : v.shortName);
-        entry.insert(QStringLiteral("filename"), v.filename);
-        entry.insert(QStringLiteral("sizeFormatted"), v.sizeFormatted);
-        entry.insert(QStringLiteral("qualityBadge"), inferQualityBadge(v.filename + QLatin1Char(' ') + v.shortName));
-        entry.insert(QStringLiteral("percent"), v.percent);
-        entry.insert(QStringLiteral("completed"), v.completed);
-        out.append(entry);
-    }
-    return out;
-}
-
-template <typename T>
-void shuffleList(QList<T> &list) {
-    if (list.size() <= 1) return;
-    std::shuffle(list.begin(), list.end(), *QRandomGenerator::global());
-}
-
-QVariantMap makeMovieSlideMap(const relay::core::MovieGroup &g) {
-    const int percent = g.versions.isEmpty() ? 0 : g.versions.first().percent;
-    return {
-        {QStringLiteral("kind"), QStringLiteral("movie")},
-        {QStringLiteral("groupKey"), g.groupKey},
-        {QStringLiteral("title"), g.title},
-        {QStringLiteral("subtitle"), g.year},
-        {QStringLiteral("year"), g.year},
-        {QStringLiteral("posterUrl"), g.posterUrl},
-        {QStringLiteral("backdropUrl"), g.backdropUrl},
-        {QStringLiteral("overview"), g.overview},
-        {QStringLiteral("versionCount"), static_cast<int>(g.versions.size())},
-        {QStringLiteral("percent"), percent},
-    };
-}
-
-QVariantMap makeShowSlideMap(const relay::core::TvShowSummary &s) {
-    return {
-        {QStringLiteral("kind"), QStringLiteral("show")},
-        {QStringLiteral("title"), s.showTitle},
-        {QStringLiteral("showTitle"), s.showTitle},
-        {QStringLiteral("subtitle"), s.startYear},
-        {QStringLiteral("startYear"), s.startYear},
-        {QStringLiteral("posterUrl"), s.posterUrl},
-        {QStringLiteral("backdropUrl"), s.backdropUrl},
-        {QStringLiteral("overview"), s.overview},
-        {QStringLiteral("seasonCount"), s.seasonCount},
-        {QStringLiteral("episodeCount"), s.episodeCount},
-    };
 }
 
 }

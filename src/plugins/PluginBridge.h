@@ -12,7 +12,6 @@
 #include <QObject>
 #include <QString>
 #include <QVariant>
-#include <QVariantList>
 #include <QVariantMap>
 
 #include <memory>
@@ -130,8 +129,11 @@ public:
                                        const QString &baseDirSettingKey = QString()) const;
 
 private:
-    QString resolveRoot(const QString &baseDirSettingKey) const;
-    QString resolveTarget(const QString &relativePath, const QString &baseDirSettingKey) const;
+    QString resolveRoot(const QString &baseDirSettingKey, bool createDirs) const;
+    QString resolveTarget(const QString &relativePath,
+                          const QString &baseDirSettingKey,
+                          bool createDirs) const;
+    bool isDirectorySettingKey(const QString &key) const;
 
     PluginManifest manifest_;
     QString dataDir_;

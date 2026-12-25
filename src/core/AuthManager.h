@@ -4,7 +4,9 @@
 #include "core/SecretStore.h"
 
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QTcpServer>
 #include <QUrl>
@@ -23,7 +25,6 @@ class AuthManager final : public QObject {
     Q_PROPERTY(QString authMethodName READ authMethodName NOTIFY authStateChanged)
     Q_PROPERTY(bool ephemeralSessionWarning READ ephemeralSessionWarning NOTIFY keyringWarningChanged)
     Q_PROPERTY(QString keyringWarningMessage READ keyringWarningMessage NOTIFY keyringWarningChanged)
-    Q_PROPERTY(QString lastError READ lastError NOTIFY errorOccurred)
 
 public:
     AuthManager(Config *config,
@@ -54,10 +55,6 @@ public:
     QString authMethodName() const { return Config::authMethodToString(config_->authMethod()); }
     bool ephemeralSessionWarning() const { return !secretStore_->isPersistent(); }
     QString keyringWarningMessage() const;
-    QString lastError() const { return lastError_; }
-
-    /// Exposed for integration tests verifying the loopback redirect listener.
-    quint16 oauthLoopbackPort() const;
 
 signals:
     void authStateChanged();
@@ -72,6 +69,8 @@ private:
     void setBusy(bool busy);
     void setInitializing(bool initializing);
     void setError(const QString &message);
+    void abortVerifyReply();
+    void abortOAuthReply();
     void verifyToken(const QString &token, AuthMethod method, bool persistOnSuccess);
     void startLoopbackServer();
     void handleLoopbackConnection(QTcpSocket *socket);
@@ -84,21 +83,26 @@ private:
     Config *config_ = nullptr;
     std::shared_ptr<SecretStore> secretStore_;
     QNetworkAccessManager *nam_ = nullptr;
-    bool ownsNam_ = false;
 
     QString bearerToken_;
     QString username_;
-    QString lastError_;
     bool initializing_ = false;
     bool busy_ = false;
 
+    quint64 authEpoch_ = 0;
+    quint64 oauthEpoch_ = 0;
+    QPointer<QNetworkReply> activeVerifyReply_;
+    QPointer<QNetworkReply> activeOAuthReply_;
+
     std::unique_ptr<QTcpServer> callbackServer_;
+    QByteArray loopbackBuffer_;
     QString pkceVerifier_;
     QString oauthState_;
     QString oauthRedirectUri_;
     QString oauthClientId_;
     QString oauthAuthorizationEndpoint_;
     QString oauthTokenEndpoint_;
+    QString oauthServerBase_;
 };
 
 }

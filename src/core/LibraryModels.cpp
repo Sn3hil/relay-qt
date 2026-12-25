@@ -27,6 +27,25 @@ QString movieGroupKey(const MovieItem &item) {
     return QStringLiteral("title:%1|%2").arg(item.title.toLower(), item.year);
 }
 
+QVariantMap movieGroupToVariantMap(const MovieGroup &g) {
+    const MovieItem &p = g.versions.first();
+    return {
+        {QStringLiteral("groupKey"), g.groupKey},
+        {QStringLiteral("title"), g.title},
+        {QStringLiteral("year"), g.year},
+        {QStringLiteral("tmdbId"), g.tmdbId},
+        {QStringLiteral("posterUrl"), g.posterUrl},
+        {QStringLiteral("backdropUrl"), g.backdropUrl},
+        {QStringLiteral("overview"), g.overview},
+        {QStringLiteral("versionCount"), static_cast<int>(g.versions.size())},
+        {QStringLiteral("percent"), p.percent},
+        {QStringLiteral("completed"), p.completed},
+        {QStringLiteral("primaryAccountId"), p.accountId},
+        {QStringLiteral("primaryTorrentId"), p.torrentId},
+        {QStringLiteral("primaryFileId"), p.fileId},
+    };
+}
+
 }
 
 MovieListModel::MovieListModel(QObject *parent)
@@ -109,8 +128,8 @@ void MovieListModel::setItems(const QList<MovieItem> &items) {
 void MovieListModel::setSearchQuery(const QString &query) {
     if (searchQuery_ == query) return;
     searchQuery_ = query;
-    emit searchQueryChanged();
     rebuildFiltered();
+    emit searchQueryChanged();
 }
 
 QList<MovieItem> MovieListModel::versionsForGroup(int row) const {
@@ -120,51 +139,13 @@ QList<MovieItem> MovieListModel::versionsForGroup(int row) const {
 
 QVariantMap MovieListModel::get(int row) const {
     if (row < 0 || row >= filtered_.size()) return {};
-    const MovieGroup &g = filtered_.at(row);
-    const MovieItem &p = g.versions.first();
-    return {
-        {QStringLiteral("groupKey"), g.groupKey},
-        {QStringLiteral("title"), g.title},
-        {QStringLiteral("year"), g.year},
-        {QStringLiteral("tmdbId"), g.tmdbId},
-        {QStringLiteral("posterUrl"), g.posterUrl},
-        {QStringLiteral("backdropUrl"), g.backdropUrl},
-        {QStringLiteral("overview"), g.overview},
-        {QStringLiteral("versionCount"), static_cast<int>(g.versions.size())},
-        {QStringLiteral("percent"), p.percent},
-        {QStringLiteral("completed"), p.completed},
-        {QStringLiteral("primaryAccountId"), p.accountId},
-        {QStringLiteral("primaryTorrentId"), p.torrentId},
-        {QStringLiteral("primaryFileId"), p.fileId},
-    };
-}
-
-int MovieListModel::rowForGroupKey(const QString &groupKey) const {
-    for (int i = 0; i < filtered_.size(); ++i) {
-        if (filtered_.at(i).groupKey == groupKey) return i;
-    }
-    return -1;
+    return movieGroupToVariantMap(filtered_.at(row));
 }
 
 QVariantMap MovieListModel::getByGroupKey(const QString &groupKey) const {
     for (const MovieGroup &g : allGroups_) {
         if (g.groupKey == groupKey) {
-            const MovieItem &p = g.versions.first();
-            return {
-                {QStringLiteral("groupKey"), g.groupKey},
-                {QStringLiteral("title"), g.title},
-                {QStringLiteral("year"), g.year},
-                {QStringLiteral("tmdbId"), g.tmdbId},
-                {QStringLiteral("posterUrl"), g.posterUrl},
-                {QStringLiteral("backdropUrl"), g.backdropUrl},
-                {QStringLiteral("overview"), g.overview},
-                {QStringLiteral("versionCount"), static_cast<int>(g.versions.size())},
-                {QStringLiteral("percent"), p.percent},
-                {QStringLiteral("completed"), p.completed},
-                {QStringLiteral("primaryAccountId"), p.accountId},
-                {QStringLiteral("primaryTorrentId"), p.torrentId},
-                {QStringLiteral("primaryFileId"), p.fileId},
-            };
+            return movieGroupToVariantMap(g);
         }
     }
     return {};
@@ -236,8 +217,8 @@ void TvShowListModel::setShows(const QList<TvShowSummary> &shows) {
 void TvShowListModel::setSearchQuery(const QString &query) {
     if (searchQuery_ == query) return;
     searchQuery_ = query;
-    emit searchQueryChanged();
     rebuildFiltered();
+    emit searchQueryChanged();
 }
 
 QVariantMap TvShowListModel::get(int row) const {
@@ -279,20 +260,22 @@ QVariant TvEpisodeListModel::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() < 0 || index.row() >= visibleEpisodes_.size()) {
         return {};
     }
-    const TvEpisodeItem &e = visibleEpisodes_.at(index.row());
+    const TvEpisodeGroup &g = visibleEpisodes_.at(index.row());
+    const TvEpisodeItem &e = g.versions.first();
     switch (role) {
     case AccountIdRole:       return e.accountId;
     case TorrentIdRole:       return e.torrentId;
     case FileIdRole:          return e.fileId;
-    case SeasonNumberRole:    return e.seasonNumber;
-    case EpisodeNumberRole:   return e.episodeNumber;
-    case EpisodeTitleRole:    return e.episodeTitle;
-    case EpisodeOverviewRole: return e.episodeOverview;
-    case StillUrlRole:        return e.stillUrl;
+    case SeasonNumberRole:    return g.seasonNumber;
+    case EpisodeNumberRole:   return g.episodeNumber;
+    case EpisodeTitleRole:    return g.episodeTitle;
+    case EpisodeOverviewRole: return g.episodeOverview;
+    case StillUrlRole:        return g.stillUrl;
     case FilenameRole:        return e.filename;
     case SizeFormattedRole:   return e.sizeFormatted;
     case PercentRole:         return e.percent;
     case CompletedRole:       return e.completed;
+    case VersionCountRole:    return g.versions.size();
     }
     return {};
 }
@@ -311,14 +294,18 @@ QHash<int, QByteArray> TvEpisodeListModel::roleNames() const {
         {SizeFormattedRole, "sizeFormatted"},
         {PercentRole, "percent"},
         {CompletedRole, "completed"},
+        {VersionCountRole, "versionCount"},
     };
 }
 
 void TvEpisodeListModel::setShowDetails(const TvShowDetails &details) {
+    const int prevSeason = activeSeason_;
     details_ = details;
     activeSeason_ = details_.seasons.isEmpty() ? 0 : details_.seasons.first().seasonNumber;
-    emit activeSeasonChanged();
     rebuildEpisodesForActiveSeason();
+    if (activeSeason_ != prevSeason) {
+        emit activeSeasonChanged();
+    }
 }
 
 QList<int> TvEpisodeListModel::availableSeasons() const {
@@ -333,37 +320,72 @@ QList<int> TvEpisodeListModel::availableSeasons() const {
 void TvEpisodeListModel::setActiveSeason(int seasonNumber) {
     if (activeSeason_ == seasonNumber) return;
     activeSeason_ = seasonNumber;
-    emit activeSeasonChanged();
     rebuildEpisodesForActiveSeason();
+    emit activeSeasonChanged();
+}
+
+QList<TvEpisodeItem> TvEpisodeListModel::versionsForRow(int row) const {
+    if (row < 0 || row >= visibleEpisodes_.size()) return {};
+    return visibleEpisodes_.at(row).versions;
 }
 
 QVariantMap TvEpisodeListModel::get(int row) const {
     if (row < 0 || row >= visibleEpisodes_.size()) return {};
-    const TvEpisodeItem &e = visibleEpisodes_.at(row);
+    const TvEpisodeGroup &g = visibleEpisodes_.at(row);
+    const TvEpisodeItem &e = g.versions.first();
     return {
         {QStringLiteral("accountId"), e.accountId},
         {QStringLiteral("torrentId"), e.torrentId},
         {QStringLiteral("fileId"), e.fileId},
-        {QStringLiteral("seasonNumber"), e.seasonNumber},
-        {QStringLiteral("episodeNumber"), e.episodeNumber},
-        {QStringLiteral("episodeTitle"), e.episodeTitle},
-        {QStringLiteral("episodeOverview"), e.episodeOverview},
-        {QStringLiteral("stillUrl"), e.stillUrl},
+        {QStringLiteral("seasonNumber"), g.seasonNumber},
+        {QStringLiteral("episodeNumber"), g.episodeNumber},
+        {QStringLiteral("episodeTitle"), g.episodeTitle},
+        {QStringLiteral("episodeOverview"), g.episodeOverview},
+        {QStringLiteral("stillUrl"), g.stillUrl},
         {QStringLiteral("filename"), e.filename},
         {QStringLiteral("sizeFormatted"), e.sizeFormatted},
         {QStringLiteral("percent"), e.percent},
         {QStringLiteral("completed"), e.completed},
+        {QStringLiteral("versionCount"), static_cast<int>(g.versions.size())},
     };
 }
 
 void TvEpisodeListModel::rebuildEpisodesForActiveSeason() {
     beginResetModel();
     visibleEpisodes_.clear();
+    QHash<QString, int> keyToIndex;
     for (const auto &s : details_.seasons) {
-        if (s.seasonNumber == activeSeason_) {
-            visibleEpisodes_ = s.episodes;
-            break;
+        if (s.seasonNumber != activeSeason_) continue;
+        for (const TvEpisodeItem &e : s.episodes) {
+            const QString key = e.episodeNumber > 0
+                                    ? QStringLiteral("ep:%1").arg(e.episodeNumber)
+                                    : QStringLiteral("file:%1:%2:%3").arg(e.accountId).arg(e.torrentId).arg(e.fileId);
+            const auto it = keyToIndex.constFind(key);
+            if (it != keyToIndex.constEnd()) {
+                TvEpisodeGroup &g = visibleEpisodes_[it.value()];
+                if (g.episodeTitle.isEmpty() && !e.episodeTitle.isEmpty()) {
+                    g.episodeTitle = e.episodeTitle;
+                }
+                if (g.episodeOverview.isEmpty() && !e.episodeOverview.isEmpty()) {
+                    g.episodeOverview = e.episodeOverview;
+                }
+                if (g.stillUrl.isEmpty() && !e.stillUrl.isEmpty()) {
+                    g.stillUrl = e.stillUrl;
+                }
+                g.versions.append(e);
+                continue;
+            }
+            TvEpisodeGroup g;
+            g.seasonNumber = e.seasonNumber;
+            g.episodeNumber = e.episodeNumber;
+            g.episodeTitle = e.episodeTitle;
+            g.episodeOverview = e.episodeOverview;
+            g.stillUrl = e.stillUrl;
+            g.versions.append(e);
+            keyToIndex.insert(key, visibleEpisodes_.size());
+            visibleEpisodes_.append(g);
         }
+        break;
     }
     endResetModel();
     emit countChanged();

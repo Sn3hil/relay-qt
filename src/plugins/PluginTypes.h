@@ -1,7 +1,5 @@
 #pragma once
 
-#include <QJsonArray>
-#include <QJsonObject>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -34,7 +32,6 @@ struct PluginManifest {
     QString id;
     QString name;
     QString version;
-    QString apiVersion = QStringLiteral("1.0");
     QString type = QStringLiteral("extension");
     QString author;
     QString description;
@@ -56,7 +53,6 @@ struct PluginManifest {
 
     QString sidecarCommand;
     QStringList sidecarArgs;
-    QString sidecarProtocol = QStringLiteral("jsonrpc-stdio");
 };
 
 /// Resolves relativePath strictly inside rootDir (blocks .. traversal and absolute paths).

@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+#include <limits>
 
 using namespace relay::core;
 
@@ -80,7 +81,22 @@ private slots:
 
         Config cfg(path);
         QCOMPARE(cfg.themeId(), QStringLiteral("relay-noir"));
-        QCOMPARE(cfg.serverUrl(), QStringLiteral("http://localhost:9069"));
+        QCOMPARE(cfg.serverUrl(), QStringLiteral("https://relay.kshiyo.dpdns.org"));
+    }
+
+    void rejectsInvalidServerUrlsAndNonFiniteUiScale() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        cfg.setUiScale(1.25);
+        cfg.setUiScale(std::numeric_limits<double>::quiet_NaN());
+        QCOMPARE(cfg.uiScale(), 1.25);
+
+        QVERIFY(Config::normalizeServerUrl(QStringLiteral("https://example.com?a=1")).isEmpty());
+        QVERIFY(Config::normalizeServerUrl(QStringLiteral("https://example.com#frag")).isEmpty());
+        QVERIFY(Config::normalizeServerUrl(QStringLiteral("https://user:pass@example.com")).isEmpty());
+        QCOMPARE(Config::normalizeServerUrl(QStringLiteral("https://example.com/")),
+                 QStringLiteral("https://example.com"));
     }
 };
 

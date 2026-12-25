@@ -189,13 +189,15 @@ void MpvController::initMpv() {
 void MpvController::applyResolvedConfig(bool initialSetup) {
     if (!mpv_) return;
 
-    relay::core::MpvConfigMode mode = relay::core::MpvConfigMode::Builtin;
-    QString customPath;
+    relay::core::MpvConfigMode mode = lastInitMode_;
+    QString customPath = lastInitCustomPath_;
     relay::core::MpvUiOverrides overrides;
 
     if (config_) {
-        mode = config_->mpvConfigMode();
-        customPath = config_->mpvCustomConfigPath();
+        if (initialSetup) {
+            mode = config_->mpvConfigMode();
+            customPath = config_->mpvCustomConfigPath();
+        }
         overrides.hwdec = config_->mpvHwdec();
         overrides.volume = config_->mpvVolume();
         overrides.mute = config_->mpvMute();
@@ -212,11 +214,23 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
         lastInitCustomPath_ = customPath;
     }
     configWarnings_ = resolved.warnings;
+    if (!initialSetup && config_ &&
+        (config_->mpvConfigMode() != lastInitMode_ || config_->mpvCustomConfigPath() != lastInitCustomPath_)) {
+        configWarnings_.append(
+            QStringLiteral("Config mode/path change will take effect once playback stops."));
+    }
     loadedConfigFiles_ = resolved.loadedFiles;
     inputBindings_ = resolved.inputBindings;
     effectiveConfigOptions_.clear();
 
+    bool autoLoadsScripts = false;
+    bool hasConfigDir = false;
     for (const auto &opt : resolved.options) {
+        if (opt.key == QLatin1String("load-scripts") && opt.value == QLatin1String("yes")) {
+            autoLoadsScripts = true;
+        } else if (opt.key == QLatin1String("config-dir") && !opt.value.isEmpty()) {
+            hasConfigDir = true;
+        }
         QVariantMap row;
         row.insert(QStringLiteral("key"), opt.key);
         row.insert(QStringLiteral("value"), opt.value);
@@ -241,7 +255,12 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
         }
     }
 
+    // Load discovered scripts explicitly with load-scripts=no so libmpv (where config=no
+    // disables auto-discovery) loads them once and never double-loads them.
     if (initialSetup && !resolved.scriptPaths.isEmpty()) {
+        if (autoLoadsScripts && hasConfigDir) {
+            mpv_set_option_string(mpv_, "load-scripts", "no");
+        }
         QList<QByteArray> utf8Paths;
         utf8Paths.reserve(resolved.scriptPaths.size());
         QList<mpv_node> childNodes;
@@ -278,7 +297,7 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
 }
 
 void MpvController::applyOsdThemeInternal() {
-    if (!mpv_ || !osdTheme_.has_value()) return;
+    if (!handle() || !osdTheme_.has_value()) return;
     const OsdThemeState &st = *osdTheme_;
     const double dpr = std::max(1.0, st.devicePixelRatio);
 
@@ -385,7 +404,18 @@ void MpvController::onRenderContextReleased() {
 void MpvController::completeMpvRecreate() {
     pendingMpvRecreate_ = false;
     destroyMpv();
+    aspectPresetIndex_ = 0;
+    position_ = 0.0;
+    duration_ = 0.0;
+    emit aspectRatioChanged();
+    emit positionChanged(0.0);
+    emit durationChanged(0.0);
+
     initMpv();
+    if (!mpv_) {
+        pendingLoadStream_.reset();
+        return;
+    }
 
     pruneRenderHosts();
     for (const auto &weakHost : renderHosts_) {
@@ -403,9 +433,10 @@ void MpvController::completeMpvRecreate() {
 }
 
 void MpvController::setMpvPropertyString(const char *name, const QString &value) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     const QByteArray utf8 = value.toUtf8();
-    const int rc = mpv_set_property_string(mpv_, name, utf8.constData());
+    const int rc = mpv_set_property_string(h, name, utf8.constData());
     if (rc < 0) {
         qCWarning(relayMpv) << "mpv_set_property_string(" << name << ") failed:" << mpv_error_string(rc);
     }
@@ -443,28 +474,33 @@ void MpvController::loadStream(const QString &url, double startSeconds) {
 }
 
 void MpvController::play() {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     int flag = 0;
-    mpv_set_property_async(mpv_, 0, "pause", MPV_FORMAT_FLAG, &flag);
+    mpv_set_property_async(h, 0, "pause", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvController::pause() {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     int flag = 1;
-    mpv_set_property_async(mpv_, 0, "pause", MPV_FORMAT_FLAG, &flag);
+    mpv_set_property_async(h, 0, "pause", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvController::togglePause() {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     const char *args[] = {"cycle", "pause", nullptr};
-    mpv_command_async(mpv_, 0, args);
+    mpv_command_async(h, 0, args);
 }
 
 void MpvController::stop() {
     pendingLoadStream_.reset();
-    if (!mpv_) return;
-    const char *args[] = {"stop", nullptr};
-    mpv_command_async(mpv_, 0, args);
+    mpv_handle *h = handle();
+    if (h) {
+        const char *args[] = {"stop", nullptr};
+        mpv_command_async(h, 0, args);
+    }
     position_ = 0.0;
     duration_ = 0.0;
     buffering_ = false;
@@ -474,79 +510,90 @@ void MpvController::stop() {
 }
 
 void MpvController::seek(double seconds) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     const QByteArray posStr = QByteArray::number(std::max(0.0, seconds), 'f', 3);
     const char *args[] = {"seek", posStr.constData(), "absolute", nullptr};
-    mpv_command_async(mpv_, 0, args);
+    mpv_command_async(h, 0, args);
 }
 
 void MpvController::seekRelative(double deltaSeconds) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     const QByteArray deltaStr = QByteArray::number(deltaSeconds, 'f', 3);
     const char *args[] = {"seek", deltaStr.constData(), "relative", nullptr};
-    mpv_command_async(mpv_, 0, args);
+    mpv_command_async(h, 0, args);
 }
 
 void MpvController::setVolume(double vol) {
     const double clamped = std::clamp(vol, 0.0, 150.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "volume", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "volume", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::setMuted(bool muted) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     int flag = muted ? 1 : 0;
-    mpv_set_property_async(mpv_, 0, "mute", MPV_FORMAT_FLAG, &flag);
+    mpv_set_property_async(h, 0, "mute", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvController::setSpeed(double speed) {
     const double clamped = std::clamp(speed, 0.25, 4.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double s = clamped;
-    mpv_set_property_async(mpv_, 0, "speed", MPV_FORMAT_DOUBLE, &s);
+    mpv_set_property_async(h, 0, "speed", MPV_FORMAT_DOUBLE, &s);
 }
 
 void MpvController::setBrightness(double brightness) {
     const double clamped = std::clamp(brightness, -100.0, 100.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "brightness", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "brightness", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::setContrast(double contrast) {
     const double clamped = std::clamp(contrast, -100.0, 100.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "contrast", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "contrast", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::setGamma(double gamma) {
     const double clamped = std::clamp(gamma, -100.0, 100.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "gamma", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "gamma", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::setSaturation(double saturation) {
     const double clamped = std::clamp(saturation, -100.0, 100.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "saturation", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "saturation", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::setHue(double hue) {
     const double clamped = std::clamp(hue, -100.0, 100.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "hue", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "hue", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::setSubPos(double subPos) {
     const double clamped = std::clamp(subPos, 0.0, 150.0);
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double v = clamped;
-    mpv_set_property_async(mpv_, 0, "sub-pos", MPV_FORMAT_DOUBLE, &v);
+    mpv_set_property_async(h, 0, "sub-pos", MPV_FORMAT_DOUBLE, &v);
 }
 
 void MpvController::resetVideoAdjustments() {
@@ -568,18 +615,19 @@ QString MpvController::aspectRatioLabel() const {
 
 void MpvController::cycleAspectRatio() {
     aspectPresetIndex_ = (aspectPresetIndex_ + 1) % 6;
-    if (mpv_) {
+    if (mpv_handle *h = handle()) {
         static const char *const kAspectOverrides[] = {"-2", "16:9", "21:9", "16:10", "4:3", "-2"};
         static constexpr double kPanscans[] = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
         setMpvPropertyString("video-aspect-override", QString::fromLatin1(kAspectOverrides[aspectPresetIndex_]));
         double panscan = kPanscans[aspectPresetIndex_];
-        mpv_set_property_async(mpv_, 0, "panscan", MPV_FORMAT_DOUBLE, &panscan);
+        mpv_set_property_async(h, 0, "panscan", MPV_FORMAT_DOUBLE, &panscan);
     }
     emit aspectRatioChanged();
 }
 
 QString MpvController::qtKeyToMpvKey(int qtKey, int qtModifiers, const QString &text) {
     QString keyName;
+    bool isSpecialKey = true;
     switch (qtKey) {
     case Qt::Key_Space:     keyName = QStringLiteral("SPACE"); break;
     case Qt::Key_Return:
@@ -598,12 +646,14 @@ QString MpvController::qtKeyToMpvKey(int qtKey, int qtModifiers, const QString &
     case Qt::Key_Up:        keyName = QStringLiteral("UP"); break;
     case Qt::Key_Down:      keyName = QStringLiteral("DOWN"); break;
     default:
+        isSpecialKey = false;
         if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F12) {
+            isSpecialKey = true;
             keyName = QStringLiteral("F%1").arg(qtKey - Qt::Key_F1 + 1);
         } else if (!text.isEmpty() && text.at(0).isPrint()) {
             const QChar ch = text.at(0);
             if ((qtModifiers & Qt::ControlModifier) || (qtModifiers & Qt::AltModifier)) {
-                keyName = ch.toLower();
+                keyName = (qtModifiers & Qt::ShiftModifier) ? ch.toUpper() : ch.toLower();
             } else {
                 return text;
             }
@@ -619,10 +669,7 @@ QString MpvController::qtKeyToMpvKey(int qtKey, int qtModifiers, const QString &
     QStringList parts;
     if (qtModifiers & Qt::ControlModifier) parts << QStringLiteral("Ctrl");
     if (qtModifiers & Qt::AltModifier) parts << QStringLiteral("Alt");
-    if ((qtModifiers & Qt::ShiftModifier) &&
-        (qtKey == Qt::Key_Space || qtKey == Qt::Key_Left || qtKey == Qt::Key_Right ||
-         qtKey == Qt::Key_Up || qtKey == Qt::Key_Down || qtKey == Qt::Key_Tab ||
-         (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F12))) {
+    if ((qtModifiers & Qt::ShiftModifier) && isSpecialKey) {
         parts << QStringLiteral("Shift");
     }
     parts << keyName;
@@ -631,16 +678,23 @@ QString MpvController::qtKeyToMpvKey(int qtKey, int qtModifiers, const QString &
 
 bool MpvController::hasExplicitInputBinding(int qtKey, int qtModifiers, const QString &text) const {
     const QString keyName = qtKeyToMpvKey(qtKey, qtModifiers, text);
-    return !keyName.isEmpty() && inputBindings_.contains(keyName);
+    if (keyName.isEmpty()) return false;
+    for (const QString &binding : inputBindings_) {
+        if (binding.compare(keyName, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool MpvController::handleKeyInput(int qtKey, int qtModifiers, const QString &text) {
-    if (!mpv_) return false;
+    mpv_handle *h = handle();
+    if (!h) return false;
     const QString mpvKey = qtKeyToMpvKey(qtKey, qtModifiers, text);
     if (mpvKey.isEmpty()) return false;
 
     // Protect embedded libmpv from built-in quit bindings unless explicitly bound by user input.conf.
-    if (!inputBindings_.contains(mpvKey)) {
+    if (!hasExplicitInputBinding(qtKey, qtModifiers, text)) {
         static const QSet<QString> kBlockedBuiltins = {
             QStringLiteral("q"),     QStringLiteral("Q"),
             QStringLiteral("ESC"),   QStringLiteral("Ctrl+c"),
@@ -653,7 +707,7 @@ bool MpvController::handleKeyInput(int qtKey, int qtModifiers, const QString &te
 
     const QByteArray keyUtf8 = mpvKey.toUtf8();
     const char *args[] = {"keypress", keyUtf8.constData(), nullptr};
-    return mpv_command_async(mpv_, 0, args) >= 0;
+    return mpv_command_async(h, 0, args) >= 0;
 }
 
 void MpvController::setAudioTrack(int id) {
@@ -665,36 +719,45 @@ void MpvController::setSubtitleTrack(int id) {
 }
 
 void MpvController::setAudioDelay(double seconds) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double d = seconds;
-    mpv_set_property_async(mpv_, 0, "audio-delay", MPV_FORMAT_DOUBLE, &d);
+    mpv_set_property_async(h, 0, "audio-delay", MPV_FORMAT_DOUBLE, &d);
 }
 
 void MpvController::setSubtitleDelay(double seconds) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     double d = seconds;
-    mpv_set_property_async(mpv_, 0, "sub-delay", MPV_FORMAT_DOUBLE, &d);
+    mpv_set_property_async(h, 0, "sub-delay", MPV_FORMAT_DOUBLE, &d);
 }
 
 void MpvController::setSubVisible(bool visible) {
-    if (!mpv_) return;
+    mpv_handle *h = handle();
+    if (!h) return;
     int flag = visible ? 1 : 0;
-    mpv_set_property_async(mpv_, 0, "sub-visibility", MPV_FORMAT_FLAG, &flag);
+    mpv_set_property_async(h, 0, "sub-visibility", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvController::addExternalSubtitle(const QString &filePath) {
-    if (!mpv_ || filePath.isEmpty()) return;
+    mpv_handle *h = handle();
+    if (!h || filePath.isEmpty()) return;
     const QByteArray pathUtf8 = filePath.toUtf8();
     const char *args[] = {"sub-add", pathUtf8.constData(), "select", nullptr};
-    mpv_command_async(mpv_, 0, args);
+    mpv_command_async(h, 0, args);
 }
 
 QVariantMap MpvController::captureScreenshot(const QString &filePath, bool includeSubtitles) {
     QVariantMap result;
     result.insert(QStringLiteral("ok"), false);
 
-    if (!mpv_) {
+    mpv_handle *h = handle();
+    if (!h) {
         result.insert(QStringLiteral("error"), QStringLiteral("libmpv is not initialized"));
+        return result;
+    }
+    if (filePath.trimmed().isEmpty()) {
+        result.insert(QStringLiteral("error"), QStringLiteral("Screenshot file path is empty"));
         return result;
     }
 
@@ -709,7 +772,7 @@ QVariantMap MpvController::captureScreenshot(const QString &filePath, bool inclu
     const QByteArray pathUtf8 = absPath.toUtf8();
     const char *mode = includeSubtitles ? "subtitles" : "video";
     const char *args[] = {"screenshot-to-file", pathUtf8.constData(), mode, nullptr};
-    const int rc = mpv_command(mpv_, args);
+    const int rc = mpv_command(h, args);
     if (rc < 0) {
         result.insert(QStringLiteral("error"), QString::fromUtf8(mpv_error_string(rc)));
         return result;
@@ -769,6 +832,12 @@ void MpvController::drainEvents() {
             }
             break;
         }
+        case MPV_EVENT_SET_PROPERTY_REPLY:
+        case MPV_EVENT_COMMAND_REPLY:
+            if (event->error < 0) {
+                qCWarning(relayMpv) << "Async mpv request failed:" << mpv_error_string(event->error);
+            }
+            break;
         default:
             break;
         }
@@ -786,6 +855,9 @@ void MpvController::handlePropertyChange(quint64 userdata, int format, void *dat
                 position_ = val;
                 emit positionChanged(position_);
             }
+        } else if (format == MPV_FORMAT_NONE && position_ != 0.0) {
+            position_ = 0.0;
+            emit positionChanged(0.0);
         }
         break;
     case PropDuration:
@@ -795,6 +867,9 @@ void MpvController::handlePropertyChange(quint64 userdata, int format, void *dat
                 duration_ = val;
                 emit durationChanged(duration_);
             }
+        } else if (format == MPV_FORMAT_NONE && duration_ != 0.0) {
+            duration_ = 0.0;
+            emit durationChanged(0.0);
         }
         break;
     case PropPause:
@@ -926,11 +1001,15 @@ void MpvController::handlePropertyChange(quint64 userdata, int format, void *dat
     case PropTrackList:
         if (format == MPV_FORMAT_NODE) {
             parseTrackList(data);
+        } else if (format == MPV_FORMAT_NONE) {
+            parseTrackList(nullptr);
         }
         break;
     case PropChapterList:
         if (format == MPV_FORMAT_NODE) {
             parseChapterList(data);
+        } else if (format == MPV_FORMAT_NONE) {
+            parseChapterList(nullptr);
         }
         break;
     default:
@@ -942,7 +1021,6 @@ void MpvController::parseTrackList(const void *mpvNodePtr) {
     const auto *node = static_cast<const mpv_node *>(mpvNodePtr);
     audioTracks_.clear();
     subtitleTracks_.clear();
-    activeAudioTrack_ = 0;
     activeSubtitleTrack_ = 0;
 
     if (!node || node->format != MPV_FORMAT_NODE_ARRAY || !node->u.list) {
@@ -986,7 +1064,6 @@ void MpvController::parseTrackList(const void *mpvNodePtr) {
 
         if (type == QLatin1String("audio")) {
             audioTracks_.append(entry);
-            if (selected) activeAudioTrack_ = id;
         } else {
             subtitleTracks_.append(entry);
             if (selected) activeSubtitleTrack_ = id;

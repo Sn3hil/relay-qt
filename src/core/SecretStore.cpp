@@ -126,13 +126,19 @@ bool FileSecretStore::saveAll(const QHash<QString, QString> &secrets, QString *e
         }
         return false;
     }
-    QFile::setPermissions(parentPath, kOwnerOnlyDirPerms);
+    if (!QFile::setPermissions(parentPath, kOwnerOnlyDirPerms)) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("Failed to restrict permissions on '%1'").arg(parentPath);
+        }
+        return false;
+    }
 
     QJsonObject obj;
     for (auto it = secrets.constBegin(); it != secrets.constEnd(); ++it) {
         obj.insert(it.key(), it.value());
     }
 
+    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Compact);
     QSaveFile out(filePath_);
     if (!out.open(QIODevice::WriteOnly)) {
         if (errorOut) {
@@ -140,15 +146,32 @@ bool FileSecretStore::saveAll(const QHash<QString, QString> &secrets, QString *e
         }
         return false;
     }
-    out.setPermissions(kOwnerOnlyFilePerms);
-    out.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    if (!out.setPermissions(kOwnerOnlyFilePerms)) {
+        out.cancelWriting();
+        if (errorOut) {
+            *errorOut = QStringLiteral("Failed to set owner-only permissions on secret store");
+        }
+        return false;
+    }
+    if (out.write(payload) != payload.size()) {
+        out.cancelWriting();
+        if (errorOut) {
+            *errorOut = QStringLiteral("Failed to write secret store: %1").arg(out.errorString());
+        }
+        return false;
+    }
     if (!out.commit()) {
         if (errorOut) {
             *errorOut = QStringLiteral("Failed to commit secret store: %1").arg(out.errorString());
         }
         return false;
     }
-    QFile::setPermissions(filePath_, kOwnerOnlyFilePerms);
+    if (!QFile::setPermissions(filePath_, kOwnerOnlyFilePerms)) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("Failed to enforce owner-only permissions on '%1'").arg(filePath_);
+        }
+        return false;
+    }
     return true;
 }
 

@@ -8,6 +8,8 @@
 #include <QQmlNetworkAccessManagerFactory>
 #include <QStandardPaths>
 
+#include <atomic>
+
 namespace relay::ui {
 
 /// Forces PreferCache on GET image requests so QML posters/backdrops load instantly from disk cache.
@@ -28,7 +30,8 @@ protected:
     QNetworkReply *createRequest(Operation op,
                                  const QNetworkRequest &originalReq,
                                  QIODevice *outgoingData = nullptr) override {
-        if (op == GetOperation && originalReq.url().scheme().startsWith(QLatin1String("http"))) {
+        const QString scheme = originalReq.url().scheme().toLower();
+        if (op == GetOperation && (scheme == QLatin1String("http") || scheme == QLatin1String("https"))) {
             QNetworkRequest req(originalReq);
             if (!req.attribute(QNetworkRequest::CacheLoadControlAttribute).isValid()) {
                 req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
@@ -52,11 +55,15 @@ public:
     }
 
     QNetworkAccessManager *create(QObject *parent) override {
-        return new CachingNetworkAccessManager(cacheDir_, parent);
+        // Only the first instance attaches the shared disk cache directory to prevent
+        // concurrent QNetworkDiskCache corruption across multiple threads/instances.
+        const bool primary = (instanceCount_.fetch_add(1) == 0);
+        return new CachingNetworkAccessManager(primary ? cacheDir_ : QString(), parent);
     }
 
 private:
     QString cacheDir_;
+    std::atomic<int> instanceCount_{0};
 };
 
 }

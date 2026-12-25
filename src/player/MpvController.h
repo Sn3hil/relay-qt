@@ -45,7 +45,6 @@ class MpvController final : public relay::core::PlayerBackend {
     Q_PROPERTY(QVariantList audioTracks READ audioTracks NOTIFY tracksChanged)
     Q_PROPERTY(QVariantList subtitleTracks READ subtitleTracks NOTIFY tracksChanged)
     Q_PROPERTY(QVariantList chapters READ chapters NOTIFY chaptersChanged)
-    Q_PROPERTY(int activeAudioTrack READ activeAudioTrack NOTIFY tracksChanged)
     Q_PROPERTY(int activeSubtitleTrack READ activeSubtitleTrack NOTIFY tracksChanged)
     Q_PROPERTY(QStringList configWarnings READ configWarnings NOTIFY configResolvedChanged)
     Q_PROPERTY(QStringList loadedConfigFiles READ loadedConfigFiles NOTIFY configResolvedChanged)
@@ -90,7 +89,6 @@ public:
     QVariantList audioTracks() const { return audioTracks_; }
     QVariantList subtitleTracks() const { return subtitleTracks_; }
     QVariantList chapters() const { return chapters_; }
-    int activeAudioTrack() const { return activeAudioTrack_; }
     int activeSubtitleTrack() const { return activeSubtitleTrack_; }
     QStringList configWarnings() const { return configWarnings_; }
     QStringList loadedConfigFiles() const { return loadedConfigFiles_; }
@@ -204,7 +202,6 @@ private:
     QVariantList audioTracks_;
     QVariantList subtitleTracks_;
     QVariantList chapters_;
-    int activeAudioTrack_ = 0;
     int activeSubtitleTrack_ = 0;
 
     QStringList configWarnings_;

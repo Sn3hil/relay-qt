@@ -413,6 +413,84 @@ private slots:
         QVERIFY(reloaded.deleteSecret(QStringLiteral("relay_bearer_token")));
         QVERIFY(!QFileInfo::exists(secretPath));
     }
+
+    void tvEpisodeModelGroupsDuplicateEpisodes() {
+        TvShowDetails details;
+        details.showTitle = QStringLiteral("Example Show");
+
+        TvSeasonGroup s1;
+        s1.seasonNumber = 1;
+
+        TvEpisodeItem ep1a;
+        ep1a.accountId = 1;
+        ep1a.torrentId = 10;
+        ep1a.fileId = 1;
+        ep1a.seasonNumber = 1;
+        ep1a.episodeNumber = 1;
+        ep1a.filename = QStringLiteral("Example.Show.S01E01.2160p.mkv");
+        ep1a.shortName = QStringLiteral("4K Remux");
+        ep1a.sizeFormatted = QStringLiteral("8.5 GB");
+
+        TvEpisodeItem ep1b;
+        ep1b.accountId = 1;
+        ep1b.torrentId = 11;
+        ep1b.fileId = 2;
+        ep1b.seasonNumber = 1;
+        ep1b.episodeNumber = 1;
+        ep1b.episodeTitle = QStringLiteral("Pilot");
+        ep1b.episodeOverview = QStringLiteral("First episode.");
+        ep1b.stillUrl = QStringLiteral("https://img.example/s1e1.jpg");
+        ep1b.filename = QStringLiteral("Example.Show.S01E01.1080p.mkv");
+        ep1b.shortName = QStringLiteral("1080p WEB-DL");
+        ep1b.sizeFormatted = QStringLiteral("2.1 GB");
+
+        TvEpisodeItem ep2;
+        ep2.accountId = 1;
+        ep2.torrentId = 12;
+        ep2.fileId = 3;
+        ep2.seasonNumber = 1;
+        ep2.episodeNumber = 2;
+        ep2.episodeTitle = QStringLiteral("Second");
+        ep2.filename = QStringLiteral("Example.Show.S01E02.1080p.mkv");
+        ep2.sizeFormatted = QStringLiteral("1.9 GB");
+
+        s1.episodes = {ep1a, ep1b, ep2};
+        details.seasons = {s1};
+
+        TvEpisodeListModel model;
+        model.setShowDetails(details);
+
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.versionsForRow(0).size(), 2);
+        QCOMPARE(model.versionsForRow(1).size(), 1);
+
+        const QVariantMap first = model.get(0);
+        QCOMPARE(first.value(QStringLiteral("versionCount")).toInt(), 2);
+        QCOMPARE(first.value(QStringLiteral("episodeTitle")).toString(), QStringLiteral("Pilot"));
+        QCOMPARE(first.value(QStringLiteral("episodeOverview")).toString(), QStringLiteral("First episode."));
+        QCOMPARE(first.value(QStringLiteral("stillUrl")).toString(), QStringLiteral("https://img.example/s1e1.jpg"));
+        QCOMPARE(model.get(1).value(QStringLiteral("versionCount")).toInt(), 1);
+
+        TvEpisodeItem unnumberedA;
+        unnumberedA.accountId = 1;
+        unnumberedA.torrentId = 20;
+        unnumberedA.fileId = 1;
+        unnumberedA.seasonNumber = 1;
+        unnumberedA.episodeNumber = 0;
+
+        TvEpisodeItem unnumberedB;
+        unnumberedB.accountId = 1;
+        unnumberedB.torrentId = 20;
+        unnumberedB.fileId = 2;
+        unnumberedB.seasonNumber = 1;
+        unnumberedB.episodeNumber = 0;
+
+        s1.episodes.append(unnumberedA);
+        s1.episodes.append(unnumberedB);
+        details.seasons = {s1};
+        model.setShowDetails(details);
+        QCOMPARE(model.rowCount(), 4);
+    }
 };
 
 QTEST_MAIN(TestAuthAndClient)

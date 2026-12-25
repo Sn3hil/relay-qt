@@ -14,20 +14,22 @@
 #include <QUrl>
 
 namespace relay::core {
+
+QString extractApiErrorMessage(const QByteArray &body, const QString &fallback);
+
 namespace {
 
-QString parseApiErrorMessage(const QByteArray &body, const QString &fallback) {
-    const QJsonDocument doc = QJsonDocument::fromJson(body);
-    if (doc.isObject()) {
-        const QString err = doc.object().value(QStringLiteral("error")).toString();
-        if (!err.isEmpty()) return err;
-    }
-    return fallback;
-}
+constexpr int kApiRequestTimeoutMs = 15000;
 
 QString withOptionalAccountId(const QString &path, std::optional<int> accountId) {
     if (!accountId.has_value()) return path;
     return QStringLiteral("%1?account_id=%2").arg(path).arg(*accountId);
+}
+
+QString encodePathSegment(const QString &segment) {
+    QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(segment));
+    encoded.replace(QLatin1Char('.'), QStringLiteral("%2E"));
+    return encoded;
 }
 
 }
@@ -42,17 +44,45 @@ RelayClient::RelayClient(Config *config,
     , nam_(nam) {
     if (!nam_) {
         nam_ = new QNetworkAccessManager(this);
-        ownsNam_ = true;
+    }
+    if (auth_) {
+        lastBearerToken_ = auth_->bearerToken();
     }
     connect(config_, &Config::serverUrlChanged, this, &RelayClient::clearEtagCache);
     connect(auth_, &AuthManager::authStateChanged, this, [this]() {
-        if (!auth_->isAuthenticated()) {
+        const QString currentToken = auth_->bearerToken();
+        if (currentToken.isEmpty() || (!lastBearerToken_.isEmpty() && currentToken != lastBearerToken_)) {
             clearEtagCache();
         }
+        lastBearerToken_ = currentToken;
     });
 }
 
+RelayClient::~RelayClient() {
+    abortInFlightRequests();
+}
+
+void RelayClient::abortInFlightRequests() {
+    ++requestEpoch_;
+    const auto timers = std::move(pendingRetryTimers_);
+    for (const auto &t : timers) {
+        if (t) {
+            t->stop();
+            t->deleteLater();
+        }
+    }
+    const auto replies = std::move(activeReplies_);
+    for (const auto &r : replies) {
+        if (r) {
+            r->disconnect(this);
+            r->abort();
+            r->deleteLater();
+        }
+    }
+}
+
 void RelayClient::clearEtagCache() {
+    abortInFlightRequests();
     etagCache_.clear();
     if (!cacheDir_.isEmpty()) {
         const QDir dir(cacheDir_);
@@ -110,8 +140,10 @@ void RelayClient::saveCacheEntry(const QString &pathAndQuery, const QString &eta
     wrapper.insert(QStringLiteral("data"), parsed.object());
     QSaveFile out(path);
     if (out.open(QIODevice::WriteOnly)) {
-        out.write(QJsonDocument(wrapper).toJson(QJsonDocument::Compact));
-        out.commit();
+        const QByteArray bytes = QJsonDocument(wrapper).toJson(QJsonDocument::Compact);
+        if (out.write(bytes) == bytes.size()) {
+            out.commit();
+        }
     }
 }
 
@@ -151,6 +183,7 @@ QNetworkRequest RelayClient::makeAuthorizedRequest(const QString &pathAndQuery,
                                                    const QString &ifNoneMatch) const {
     const QUrl url(config_->serverUrl() + pathAndQuery);
     QNetworkRequest req(url);
+    req.setTransferTimeout(kApiRequestTimeoutMs);
     if (!auth_->bearerToken().isEmpty()) {
         req.setRawHeader("Authorization", QByteArray("Bearer ") + auth_->bearerToken().toUtf8());
     }
@@ -163,23 +196,39 @@ QNetworkRequest RelayClient::makeAuthorizedRequest(const QString &pathAndQuery,
 void RelayClient::emitFailure(const QString &operation,
                               int status,
                               const QByteArray &body,
-                              const QString &fallback) {
-    const QString msg = parseApiErrorMessage(
+                              const QString &fallback,
+                              ItemKey itemKey) {
+    const QString msg = extractApiErrorMessage(
         body, fallback.isEmpty() ? QStringLiteral("HTTP %1").arg(status) : fallback);
     qCWarning(relayApi) << operation << "failed (" << status << "):" << msg;
     emit requestFailed(operation, status, msg);
+    if (itemKey.valid) {
+        emit playbackRequestFailed(operation, itemKey.accountId, itemKey.torrentId, itemKey.fileId, status, msg);
+    }
 }
 
 void RelayClient::getWithEtag(
     const QString &operation,
     const QString &pathAndQuery,
-    const std::function<void(const QJsonObject &obj, bool fromCache)> &onSuccess) {
+    const std::function<void(const QJsonObject &obj, bool fromCache)> &onSuccess,
+    QPointer<QNetworkReply> *trackReply) {
+    const quint64 epoch = requestEpoch_;
     const CachedEntry cached = lookupCacheEntry(pathAndQuery);
     QNetworkRequest req = makeAuthorizedRequest(pathAndQuery, cached.etag);
 
     QNetworkReply *reply = nam_->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, operation, pathAndQuery, onSuccess]() {
+    activeReplies_.append(reply);
+    if (trackReply) {
+        *trackReply = reply;
+    }
+    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, operation, pathAndQuery, onSuccess, trackReply]() {
+        activeReplies_.removeOne(reply);
+        if (trackReply && *trackReply == reply) {
+            trackReply->clear();
+        }
         reply->deleteLater();
+        if (epoch != requestEpoch_) return;
+
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
 
@@ -225,70 +274,54 @@ void RelayClient::postJsonWithRetry(const QString &operation,
                                     const QJsonObject &body,
                                     bool retryOn409,
                                     int attempt,
+                                    quint64 epoch,
+                                    ItemKey itemKey,
                                     const std::function<void(const QJsonObject &obj)> &onSuccess) {
+    if (epoch != requestEpoch_) return;
+
     QNetworkRequest req = makeAuthorizedRequest(path);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     const QByteArray rawBody = QJsonDocument(body).toJson(QJsonDocument::Compact);
 
     QNetworkReply *reply = nam_->post(req, rawBody);
+    activeReplies_.append(reply);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, operation, path, body, retryOn409, attempt, onSuccess]() {
+            [this, reply, epoch, itemKey, operation, path, body, retryOn409, attempt, onSuccess]() {
+                activeReplies_.removeOne(reply);
                 reply->deleteLater();
+                if (epoch != requestEpoch_) return;
+
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
                 const QByteArray respBody = reply->readAll();
 
                 if (status == 409 && retryOn409 && attempt == 0) {
                     qCDebug(relayApi) << operation << "hit 409 lock; retrying in" << conflictRetryDelayMs_ << "ms";
-                    QPointer<RelayClient> self(this);
-                    QTimer::singleShot(conflictRetryDelayMs_, this, [self, operation, path, body, onSuccess]() {
-                        if (!self) return;
-                        self->postJsonWithRetry(operation, path, body, false, 1, onSuccess);
-                    });
+                    auto *timer = new QTimer(this);
+                    timer->setSingleShot(true);
+                    pendingRetryTimers_.append(timer);
+                    connect(timer, &QTimer::timeout, this,
+                            [this, timer, epoch, itemKey, operation, path, body, onSuccess]() {
+                                pendingRetryTimers_.removeOne(timer);
+                                timer->deleteLater();
+                                if (epoch != requestEpoch_) return;
+                                postJsonWithRetry(operation, path, body, false, 1, epoch, itemKey, onSuccess);
+                            });
+                    timer->start(conflictRetryDelayMs_);
                     return;
                 }
 
                 if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
-                    emitFailure(operation, status, respBody, reply->errorString());
+                    emitFailure(operation, status, respBody, reply->errorString(), itemKey);
                     return;
                 }
 
                 const QJsonDocument doc = QJsonDocument::fromJson(respBody);
                 if (!doc.isObject()) {
-                    emitFailure(operation, status, respBody, QStringLiteral("Invalid JSON response"));
+                    emitFailure(operation, status, respBody, QStringLiteral("Invalid JSON response"), itemKey);
                     return;
                 }
                 onSuccess(doc.object());
             });
-}
-
-void RelayClient::fetchAccounts() {
-    getWithEtag(QStringLiteral("fetchAccounts"), QStringLiteral("/api/accounts"),
-                [this](const QJsonObject &obj, bool) {
-                    QList<TorBoxAccount> accounts;
-                    const QJsonArray arr = obj.value(QStringLiteral("accounts")).toArray();
-                    accounts.reserve(arr.size());
-                    for (const QJsonValue &v : arr) {
-                        if (v.isObject()) accounts.append(TorBoxAccount::fromJson(v.toObject()));
-                    }
-                    emit accountsFetched(accounts);
-                });
-}
-
-void RelayClient::syncAccount(int accountId, bool forceFullSync) {
-    QJsonObject payload;
-    payload.insert(QStringLiteral("account_id"), accountId);
-    payload.insert(QStringLiteral("force_full_sync"), forceFullSync);
-
-    postJsonWithRetry(QStringLiteral("syncAccount"), QStringLiteral("/api/sync"), payload, false, 0,
-                      [this, accountId](const QJsonObject &obj) {
-                          SyncResult res;
-                          res.filesSynced = obj.value(QStringLiteral("files_synced")).toInt();
-                          res.filesAdded = obj.value(QStringLiteral("files_added")).toInt();
-                          res.filesModified = obj.value(QStringLiteral("files_modified")).toInt();
-                          res.filesDeleted = obj.value(QStringLiteral("files_deleted")).toInt();
-                          clearEtagCache();
-                          emit syncCompleted(accountId, res);
-                      });
 }
 
 void RelayClient::fetchMovies(std::optional<int> accountId) {
@@ -318,8 +351,15 @@ void RelayClient::fetchTvShows(std::optional<int> accountId) {
 }
 
 void RelayClient::fetchTvShowDetails(const QString &showTitle) {
-    const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(showTitle));
-    const QString path = QStringLiteral("/api/library/tv/") + encoded;
+    if (activeShowDetailsReply_) {
+        QNetworkReply *prev = activeShowDetailsReply_;
+        activeShowDetailsReply_.clear();
+        activeReplies_.removeOne(prev);
+        prev->disconnect(this);
+        prev->abort();
+        prev->deleteLater();
+    }
+    const QString path = QStringLiteral("/api/library/tv/") + encodePathSegment(showTitle);
     getWithEtag(QStringLiteral("fetchTvShowDetails"), path, [this](const QJsonObject &obj, bool fromCache) {
         TvShowDetails details;
         const QJsonObject showObj = obj.value(QStringLiteral("show")).toObject();
@@ -344,7 +384,7 @@ void RelayClient::fetchTvShowDetails(const QString &showTitle) {
             details.seasons.append(group);
         }
         emit tvShowDetailsFetched(details, fromCache);
-    });
+    }, &activeShowDetailsReply_);
 }
 
 void RelayClient::fetchContinueWatching() {
@@ -360,58 +400,52 @@ void RelayClient::fetchContinueWatching() {
                 });
 }
 
-void RelayClient::markContinueWatchingComplete(int accountId, int torrentId, int fileId) {
-    QJsonObject payload;
-    payload.insert(QStringLiteral("account_id"), accountId);
-    payload.insert(QStringLiteral("torrent_id"), torrentId);
-    payload.insert(QStringLiteral("file_id"), fileId);
-
-    postJsonWithRetry(QStringLiteral("markContinueWatchingComplete"),
-                      QStringLiteral("/api/library/continue-watching/complete"), payload, false, 0,
-                      [this, accountId, torrentId, fileId](const QJsonObject &) {
-                          emit continueWatchingCompleted(accountId, torrentId, fileId);
-                      });
-}
-
 void RelayClient::requestCdnLink(int accountId, int torrentId, int fileId) {
     QJsonObject payload;
     payload.insert(QStringLiteral("account_id"), accountId);
     payload.insert(QStringLiteral("torrent_id"), torrentId);
     payload.insert(QStringLiteral("file_id"), fileId);
 
+    const ItemKey key{accountId, torrentId, fileId, true};
     postJsonWithRetry(QStringLiteral("requestCdnLink"), QStringLiteral("/api/cdn-link"), payload, true, 0,
-                      [this, accountId, torrentId, fileId](const QJsonObject &obj) {
+                      requestEpoch_, key, [this, key](const QJsonObject &obj) {
                           const QString url = obj.value(QStringLiteral("url")).toString();
                           if (url.isEmpty()) {
                               emitFailure(QStringLiteral("requestCdnLink"), 200, {},
-                                          QStringLiteral("Missing stream URL in /api/cdn-link response"));
+                                          QStringLiteral("Missing stream URL in /api/cdn-link response"), key);
                               return;
                           }
-                          emit cdnLinkReady(accountId, torrentId, fileId, url);
+                          emit cdnLinkReady(key.accountId, key.torrentId, key.fileId, url);
                       });
 }
 
 void RelayClient::fetchProgress(int accountId, int torrentId, int fileId) {
+    const quint64 epoch = requestEpoch_;
+    const ItemKey key{accountId, torrentId, fileId, true};
     const QString path = QStringLiteral("/api/progress?account_id=%1&torrent_id=%2&file_id=%3")
                              .arg(accountId)
                              .arg(torrentId)
                              .arg(fileId);
     QNetworkRequest req = makeAuthorizedRequest(path);
     QNetworkReply *reply = nam_->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, accountId, torrentId, fileId]() {
+    activeReplies_.append(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, key]() {
+        activeReplies_.removeOne(reply);
         reply->deleteLater();
+        if (epoch != requestEpoch_) return;
+
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
-            emitFailure(QStringLiteral("fetchProgress"), status, body, reply->errorString());
+            emitFailure(QStringLiteral("fetchProgress"), status, body, reply->errorString(), key);
             return;
         }
         const QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            emitFailure(QStringLiteral("fetchProgress"), status, body, QStringLiteral("Invalid JSON response"));
+            emitFailure(QStringLiteral("fetchProgress"), status, body, QStringLiteral("Invalid JSON response"), key);
             return;
         }
-        emit progressFetched(accountId, torrentId, fileId, PlaybackProgress::fromJson(doc.object()));
+        emit progressFetched(key.accountId, key.torrentId, key.fileId, PlaybackProgress::fromJson(doc.object()));
     });
 }
 
@@ -433,10 +467,9 @@ void RelayClient::reportProgress(int accountId,
     }
     payload.insert(QStringLiteral("completed"), completed);
 
+    const ItemKey key{accountId, torrentId, fileId, false};
     postJsonWithRetry(QStringLiteral("reportProgress"), QStringLiteral("/api/progress"), payload, false, 0,
-                      [this, accountId, torrentId, fileId](const QJsonObject &) {
-                          emit progressReported(accountId, torrentId, fileId);
-                      });
+                      requestEpoch_, key, [](const QJsonObject &) {});
 }
 
 void RelayClient::fetchNextEpisode(int accountId, int torrentId, int fileId) {
@@ -445,9 +478,10 @@ void RelayClient::fetchNextEpisode(int accountId, int torrentId, int fileId) {
     payload.insert(QStringLiteral("torrent_id"), torrentId);
     payload.insert(QStringLiteral("file_id"), fileId);
 
+    const ItemKey key{accountId, torrentId, fileId, true};
     postJsonWithRetry(QStringLiteral("fetchNextEpisode"), QStringLiteral("/api/next-episode"), payload, true, 0,
-                      [this, accountId, torrentId, fileId](const QJsonObject &obj) {
-                          emit nextEpisodeFetched(accountId, torrentId, fileId, NextEpisodeInfo::fromJson(obj));
+                      requestEpoch_, key, [this, key](const QJsonObject &obj) {
+                          emit nextEpisodeFetched(key.accountId, key.torrentId, key.fileId, NextEpisodeInfo::fromJson(obj));
                       });
 }
 

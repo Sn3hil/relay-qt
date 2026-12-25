@@ -40,7 +40,6 @@ class PlaybackCoordinator final : public QObject {
     Q_PROPERTY(QString currentStreamUrl READ currentStreamUrl NOTIFY mediaMetadataChanged)
     Q_PROPERTY(bool nextEpisodeReady READ hasNextEpisode NOTIFY nextEpisodeChanged)
     Q_PROPERTY(QString nextEpisodeLabel READ nextEpisodeLabel NOTIFY nextEpisodeChanged)
-    Q_PROPERTY(bool idleInhibitRequested READ isIdleInhibitRequested NOTIFY idleInhibitChanged)
 
 public:
     PlaybackCoordinator(RelayClient *client, PlayerBackend *backend, QObject *parent = nullptr);
@@ -85,7 +84,6 @@ private:
     PlayRequest currentRequest_;
     QString currentStreamUrl_;
 
-    quint64 activeSessionToken_ = 0;
     bool hasPendingCdn_ = false;
     bool hasPendingProgress_ = false;
     QString pendingUrl_;

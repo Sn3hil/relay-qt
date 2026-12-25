@@ -1,6 +1,7 @@
 #include "platform/PlatformIntegration.h"
 #include "core/Log.h"
 
+#include <QGuiApplication>
 #include <QWindow>
 
 #import <AppKit/AppKit.h>
@@ -58,8 +59,12 @@ public:
     bool isPersistent() const override { return true; }
 
     std::optional<QString> readSecret(const QString &key, QString *errorOut) override {
+        if (errorOut) errorOut->clear();
         @autoreleasepool {
-            NSString *nsKey = [NSString stringWithUTF8String:key.toUtf8().constData()];
+            const QByteArray keyUtf8 = key.toUtf8();
+            NSString *nsKey = [[NSString alloc] initWithBytes:keyUtf8.constData()
+                                                       length:static_cast<NSUInteger>(keyUtf8.size())
+                                                     encoding:NSUTF8StringEncoding];
             NSString *nsService = [NSString stringWithUTF8String:kKeychainService];
             NSDictionary *query = @{
                 (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -95,8 +100,12 @@ public:
     }
 
     bool writeSecret(const QString &key, const QString &value, QString *errorOut) override {
+        if (errorOut) errorOut->clear();
         @autoreleasepool {
-            NSString *nsKey = [NSString stringWithUTF8String:key.toUtf8().constData()];
+            const QByteArray keyUtf8 = key.toUtf8();
+            NSString *nsKey = [[NSString alloc] initWithBytes:keyUtf8.constData()
+                                                       length:static_cast<NSUInteger>(keyUtf8.size())
+                                                     encoding:NSUTF8StringEncoding];
             NSString *nsService = [NSString stringWithUTF8String:kKeychainService];
             const QByteArray utf8 = value.toUtf8();
             NSData *nsData = [NSData dataWithBytes:utf8.constData() length:static_cast<NSUInteger>(utf8.size())];
@@ -106,15 +115,20 @@ public:
                 (__bridge id)kSecAttrService: nsService,
                 (__bridge id)kSecAttrAccount: nsKey,
             };
-            SecItemDelete((__bridge CFDictionaryRef)query);
-
-            NSDictionary *item = @{
-                (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-                (__bridge id)kSecAttrService: nsService,
-                (__bridge id)kSecAttrAccount: nsKey,
+            NSDictionary *attrsToUpdate = @{
                 (__bridge id)kSecValueData: nsData,
             };
-            const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
+            OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
+                                            (__bridge CFDictionaryRef)attrsToUpdate);
+            if (status == errSecItemNotFound) {
+                NSDictionary *item = @{
+                    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+                    (__bridge id)kSecAttrService: nsService,
+                    (__bridge id)kSecAttrAccount: nsKey,
+                    (__bridge id)kSecValueData: nsData,
+                };
+                status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
+            }
             if (status != errSecSuccess) {
                 if (errorOut) *errorOut = QStringLiteral("Keychain write error: %1").arg(status);
                 return false;
@@ -124,8 +138,12 @@ public:
     }
 
     bool deleteSecret(const QString &key, QString *errorOut) override {
+        if (errorOut) errorOut->clear();
         @autoreleasepool {
-            NSString *nsKey = [NSString stringWithUTF8String:key.toUtf8().constData()];
+            const QByteArray keyUtf8 = key.toUtf8();
+            NSString *nsKey = [[NSString alloc] initWithBytes:keyUtf8.constData()
+                                                       length:static_cast<NSUInteger>(keyUtf8.size())
+                                                     encoding:NSUTF8StringEncoding];
             NSString *nsService = [NSString stringWithUTF8String:kKeychainService];
             NSDictionary *query = @{
                 (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -173,10 +191,13 @@ public:
 
     void configureWindow(QWindow *window) override {
         if (!window) return;
+        if (QGuiApplication::platformName() != QLatin1String("cocoa")) return;
         @autoreleasepool {
             const WId wid = window->winId();
             if (!wid) return;
-            NSView *view = reinterpret_cast<NSView *>(wid);
+            id obj = reinterpret_cast<id>(wid);
+            if (![obj isKindOfClass:[NSView class]]) return;
+            NSView *view = static_cast<NSView *>(obj);
             NSWindow *nsWindow = view.window;
             if (!nsWindow) return;
 
@@ -185,6 +206,7 @@ public:
             if (@available(macOS 11.0, *)) {
                 nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
             }
+            nsWindow.opaque = NO;
             nsWindow.backgroundColor = [NSColor clearColor];
             nsWindow.movableByWindowBackground = NO;
 

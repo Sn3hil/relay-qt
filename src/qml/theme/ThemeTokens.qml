@@ -20,7 +20,6 @@ QtObject {
     readonly property var curveEnter: [0.16, 1.0, 0.3, 1.0, 1, 1]
     readonly property var curveStandard: [0.25, 0.1, 0.25, 1.0, 1, 1]
     readonly property var curveMicro: [0.2, 0.8, 0.2, 1.0, 1, 1]
-    readonly property var curveExit: [0.4, 0.0, 1.0, 1.0, 1, 1]
 
     readonly property color bgCanvas: tok("bgCanvas", "#000000")
     readonly property color surfaceDialog: tok("surfaceDialog", "#141416")
@@ -36,7 +35,7 @@ QtObject {
     readonly property color navActiveText: tok("navActiveText", "#FFFFFF")
     readonly property color navInactiveText: tok("navInactiveText", "#030303")
 
-    readonly property color modalScrim: tok("modalScrim", "#0000009E")
+    readonly property color modalScrim: tok("modalScrim", "#9E000000")
     readonly property color primaryCtaBg: tok("primaryCtaBg", "#FFFFFF")
     readonly property color primaryCtaFg: tok("primaryCtaFg", "#000000")
     readonly property color accent: tok("accent", "#FFFFFF")
@@ -50,7 +49,6 @@ QtObject {
     readonly property color cardSelectedBorder: tok("cardSelectedBorder", "#FFFFFF")
 
     readonly property color osdBg: tok("osdBg", "#CC141416")
-    readonly property color osdBorder: tok("osdBorder", "#363639")
     readonly property color osdText: tok("osdText", "#FFFFFF")
     readonly property color osdAccent: tok("osdAccent", "#FFFFFF")
 

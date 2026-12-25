@@ -2,31 +2,8 @@
 
 #include <QObject>
 #include <QString>
-#include <QVariantList>
 
 namespace relay::core {
-
-struct TrackInfo {
-    int id = 0;
-    QString type;
-    QString title;
-    QString lang;
-    bool selected = false;
-    bool isDefault = false;
-    bool external = false;
-};
-
-struct ChapterInfo {
-    QString title;
-    double timeSeconds = 0.0;
-};
-
-struct ScreenshotResult {
-    bool ok = false;
-    QString path;
-    QString fileUrl;
-    QString error;
-};
 
 /// Abstract player backend interface (implemented by MpvController in src/player/,
 /// and mocked in unit tests without linking libmpv or Qt Quick).

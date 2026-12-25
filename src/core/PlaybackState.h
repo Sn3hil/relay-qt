@@ -33,7 +33,6 @@ struct PlaybackState {
     double durationSeconds = 0.0;
     bool nextEpisodePrefetched = false;
     bool completedReported = false;
-    QString errorMessage;
 };
 
 /// Follows Relay's resume threshold: resume from floor(pos) only when

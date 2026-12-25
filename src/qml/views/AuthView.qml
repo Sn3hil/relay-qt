@@ -8,9 +8,23 @@ Item {
     required property var config
 
     property bool showApiKeyForm: false
+    property string urlErrorText: ""
 
     function focusPrimary() {
         oauthBtn.forceActiveFocus();
+    }
+
+    function commitServerUrl() {
+        var trimmed = serverInput.text.trim();
+        config.serverUrl = trimmed;
+        var normTrimmed = trimmed.replace(/\/+$/, "");
+        var normStored = (config.serverUrl || "").replace(/\/+$/, "");
+        if (normTrimmed.length === 0 || normTrimmed.toLowerCase() !== normStored.toLowerCase()) {
+            urlErrorText = "Enter a valid http:// or https:// server URL.";
+            return false;
+        }
+        urlErrorText = "";
+        return true;
     }
 
     Rectangle {
@@ -102,9 +116,21 @@ Item {
                         clip: true
                         activeFocusOnTab: true
                         text: config.serverUrl
-                        onEditingFinished: config.serverUrl = text
+                        onTextEdited: root.urlErrorText = ""
+                        onEditingFinished: root.commitServerUrl()
                         Keys.onDownPressed: oauthBtn.forceActiveFocus()
                     }
+                }
+
+                Text {
+                    visible: root.urlErrorText.length > 0
+                    Layout.fillWidth: true
+                    text: root.urlErrorText
+                    textFormat: Text.PlainText
+                    color: "#F06A78"
+                    font.family: theme.fontFamilyBody
+                    font.pixelSize: theme.sp(12)
+                    wrapMode: Text.WordWrap
                 }
             }
 
@@ -120,10 +146,9 @@ Item {
                 activeFocusOnTab: true
 
                 function activate() {
-                    config.serverUrl = serverInput.text;
                     if (authManager.busy) {
                         authManager.cancelOAuthSignIn();
-                    } else {
+                    } else if (root.commitServerUrl()) {
                         authManager.startOAuthSignIn();
                     }
                 }
@@ -232,8 +257,7 @@ Item {
                         Keys.onUpPressed: apiToggleText.forceActiveFocus()
                         Keys.onDownPressed: verifyApiBtn.forceActiveFocus()
                         Keys.onReturnPressed: {
-                            config.serverUrl = serverInput.text;
-                            authManager.signInWithApiKey(text);
+                            if (root.commitServerUrl()) authManager.signInWithApiKey(text);
                         }
 
                         Text {
@@ -259,12 +283,10 @@ Item {
                     activeFocusOnTab: root.showApiKeyForm
                     Keys.onUpPressed: apiKeyInput.forceActiveFocus()
                     Keys.onReturnPressed: {
-                        config.serverUrl = serverInput.text;
-                        authManager.signInWithApiKey(apiKeyInput.text);
+                        if (root.commitServerUrl()) authManager.signInWithApiKey(apiKeyInput.text);
                     }
                     Keys.onSpacePressed: {
-                        config.serverUrl = serverInput.text;
-                        authManager.signInWithApiKey(apiKeyInput.text);
+                        if (root.commitServerUrl()) authManager.signInWithApiKey(apiKeyInput.text);
                     }
 
                     Text {
@@ -283,8 +305,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            config.serverUrl = serverInput.text;
-                            authManager.signInWithApiKey(apiKeyInput.text);
+                            if (root.commitServerUrl()) authManager.signInWithApiKey(apiKeyInput.text);
                         }
                     }
                 }

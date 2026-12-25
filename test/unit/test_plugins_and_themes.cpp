@@ -41,7 +41,20 @@ private slots:
         QVERIFY(dir.isValid());
         QVERIFY(resolveContainedPath(dir.path(), QStringLiteral("../outside.json")).isEmpty());
         QVERIFY(resolveContainedPath(dir.path(), QStringLiteral("/etc/passwd")).isEmpty());
+        QVERIFY(resolveContainedPath(dir.path(), QStringLiteral(".")).isEmpty());
         QVERIFY(!resolveContainedPath(dir.path(), QStringLiteral("notes/Movie.json")).isEmpty());
+
+        const QString traversalPlugin = dir.filePath(QStringLiteral("bad-id"));
+        writeTextFile(traversalPlugin + QStringLiteral("/manifest.json"),
+                      "{\"id\":\"../escape\",\"name\":\"Bad\",\"type\":\"extension\"}");
+        PluginManifest parsed;
+        QString err;
+        QVERIFY(!parsePluginManifest(traversalPlugin, false, &parsed, &err));
+
+        const QString colonPlugin = dir.filePath(QStringLiteral("colon-id"));
+        writeTextFile(colonPlugin + QStringLiteral("/manifest.json"),
+                      "{\"id\":\"a:b\",\"name\":\"Bad\",\"type\":\"extension\"}");
+        QVERIFY(!parsePluginManifest(colonPlugin, false, &parsed, &err));
 
         const QString realRoot = dir.filePath(QStringLiteral("real-root"));
         const QString outsideDir = dir.filePath(QStringLiteral("outside"));
@@ -148,6 +161,8 @@ private slots:
         QVERIFY(!store->readSecret(QStringLiteral("plugin:com.test.notes:token")).has_value());
 
         QVERIFY(!bridge->storage()->writeJson(QStringLiteral("../escape.json"), QVariantMap{{QStringLiteral("a"), 1}}));
+        QVERIFY(!bridge->storage()->writeJson(QStringLiteral("scalar.json"), QStringLiteral("not-an-object")));
+        QVERIFY(!bridge->storage()->exists(QStringLiteral("scalar.json")));
         QVERIFY(bridge->storage()->writeJson(QStringLiteral("Arrival.json"),
                                              QVariantMap{{QStringLiteral("title"), QStringLiteral("Arrival")}}));
         QVERIFY(bridge->storage()->exists(QStringLiteral("Arrival.json")));
@@ -159,6 +174,16 @@ private slots:
                                              QVariantMap{{QStringLiteral("ok"), true}},
                                              QStringLiteral("notesDir")));
         QVERIFY(QFileInfo::exists(customNotesDir + QStringLiteral("/Custom.json")));
+
+        // Saved theme must survive ThemeManager construction before plugins load.
+        QCOMPARE(ThemeManager::defaultNoirTokens().value(QStringLiteral("modalScrim")).toString(),
+                 QStringLiteral("#9E000000"));
+        ThemeManager restartedThemeMgr(&cfg);
+        PluginManager restartedPm(&cfg, store, &playback, &mpv, &app, &restartedThemeMgr);
+        restartedPm.setDirectories(builtInDir, userDir, dataRoot);
+        QCOMPARE(restartedThemeMgr.activeThemeId(), QStringLiteral("com.test.ocean"));
+        QCOMPARE(restartedThemeMgr.tokens().value(QStringLiteral("accent")).toString(),
+                 QStringLiteral("#33CCFF"));
 
         // Permission enforcement: notes did NOT ask for player.screenshot
         const QVariantMap shot = bridge->player()->captureScreenshot(QStringLiteral("shot.png"), true);

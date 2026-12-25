@@ -4,7 +4,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
-#include <QStandardPaths>
 #include <QTextStream>
 
 namespace relay::core {
@@ -49,6 +48,9 @@ const QSet<QString> &protectedDirectives() {
         QStringLiteral("input-terminal"),
         QStringLiteral("input-ipc-server"),
         QStringLiteral("player-operation-mode"),
+        QStringLiteral("include"),
+        QStringLiteral("config-dir"),
+        QStringLiteral("input-conf"),
     };
     return kProtected;
 }
@@ -60,7 +62,21 @@ QString unquoteValue(QString val) {
         const QChar last = val.back();
         if ((first == QLatin1Char('"') && last == QLatin1Char('"')) ||
             (first == QLatin1Char('\'') && last == QLatin1Char('\''))) {
-            return val.mid(1, val.size() - 2);
+            bool closedEarly = false;
+            for (int i = 1; i < val.size() - 1; ++i) {
+                const QChar c = val.at(i);
+                if (first == QLatin1Char('"') && c == QLatin1Char('\\') && i + 1 < val.size() - 1) {
+                    ++i;
+                    continue;
+                }
+                if (c == first) {
+                    closedEarly = true;
+                    break;
+                }
+            }
+            if (!closedEarly) {
+                return val.mid(1, val.size() - 2);
+            }
         }
     }
     return val;
@@ -71,19 +87,26 @@ QString stripInlineComment(const QString &line) {
     bool inDouble = false;
     for (int i = 0; i < line.size(); ++i) {
         const QChar c = line.at(i);
+        if (inDouble && c == QLatin1Char('\\') && i + 1 < line.size()) {
+            ++i;
+            continue;
+        }
         if (c == QLatin1Char('\'') && !inDouble) {
             inSingle = !inSingle;
         } else if (c == QLatin1Char('"') && !inSingle) {
             inDouble = !inDouble;
         } else if (c == QLatin1Char('#') && !inSingle && !inDouble) {
-            return line.left(i);
+            // In mpv.conf, unquoted '#' inside a value (e.g. sub-color=#FFFFFF) is only a comment at line start or after whitespace.
+            if (i == 0 || line.at(i - 1).isSpace()) {
+                return line.left(i);
+            }
         }
     }
     return line;
 }
 
-bool parseOptionLine(const QString &rawLine, QString &outKey, QString &outValue) {
-    QString line = stripInlineComment(rawLine).trimmed();
+bool parseOptionLine(const QString &alreadyStrippedLine, QString &outKey, QString &outValue) {
+    QString line = alreadyStrippedLine.trimmed();
     if (line.isEmpty()) return false;
 
     if (line.startsWith(QStringLiteral("--"))) {
@@ -94,6 +117,11 @@ bool parseOptionLine(const QString &rawLine, QString &outKey, QString &outValue)
     if (eqIdx > 0) {
         outKey = line.left(eqIdx).trimmed();
         outValue = unquoteValue(line.mid(eqIdx + 1));
+        if (outKey.startsWith(QStringLiteral("no-")) && outKey.size() > 3 &&
+            MpvConfigResolver::isProtectedEmbeddedDirective(outKey.mid(3))) {
+            outKey = outKey.mid(3);
+            outValue = QStringLiteral("no");
+        }
         return !outKey.isEmpty();
     }
 
@@ -107,6 +135,11 @@ bool parseOptionLine(const QString &rawLine, QString &outKey, QString &outValue)
     if (wsIdx > 0) {
         outKey = line.left(wsIdx).trimmed();
         outValue = unquoteValue(line.mid(wsIdx + 1));
+        if (outKey.startsWith(QStringLiteral("no-")) && outKey.size() > 3 &&
+            MpvConfigResolver::isProtectedEmbeddedDirective(outKey.mid(3))) {
+            outKey = outKey.mid(3);
+            outValue = QStringLiteral("no");
+        }
         return !outKey.isEmpty();
     }
 
@@ -278,7 +311,8 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
             result.warnings.append(QStringLiteral("System mpv directory not found at %1").arg(dir));
         }
     } else if (mode == MpvConfigMode::CustomFile) {
-        if (!customFilePath.isEmpty() && QFileInfo::exists(customFilePath)) {
+        const QFileInfo fi(customFilePath);
+        if (!customFilePath.isEmpty() && fi.exists() && fi.isFile()) {
             parseMpvConfFile(customFilePath, QStringLiteral("custom-file"), result);
         } else {
             result.warnings.append(QStringLiteral("Custom mpv config file missing: %1").arg(customFilePath));
@@ -302,9 +336,11 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
     }
 
     for (const QString &rawLine : overrides.extraLines) {
+        const QString stripped = stripInlineComment(rawLine).trimmed();
+        if (stripped.isEmpty()) continue;
         QString key;
         QString val;
-        if (!parseOptionLine(rawLine, key, val)) continue;
+        if (!parseOptionLine(stripped, key, val)) continue;
         if (isProtectedEmbeddedDirective(key)) {
             result.warnings.append(
                 QStringLiteral("Extra option '%1=%2' ignored (controlled by embedded player)").arg(key, val));

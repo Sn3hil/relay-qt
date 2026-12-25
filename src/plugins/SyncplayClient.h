@@ -1,12 +1,15 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
+#include <QPointer>
 #include <QSslSocket>
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
 
 #include <memory>
+#include <optional>
 
 namespace relay::plugins {
 
@@ -51,24 +54,29 @@ signals:
 
 private:
     void sendJsonLine(const QJsonObject &obj);
+    void sendStartTls();
     void sendHello();
     void sendFileInfo();
     void sendListRequest();
-    void sendState(bool doSeek, bool includePlaystate = true);
+    void sendState(bool doSeek, bool includePlaystate = true, std::optional<int> serverIgnoreAck = std::nullopt);
     void handleLine(const QByteArray &line);
     void handleStateMessage(const QJsonObject &stateObj);
     void handleListMessage(const QJsonObject &listObj);
     void appendChat(const QString &sender, const QString &message, bool isSystem);
     void setStatus(bool connected, bool connecting, const QString &text);
+    bool isSyncSuppressed() const;
 
     std::unique_ptr<QSslSocket> socket_;
     QByteArray readBuffer_;
-    QObject *playerProxy_ = nullptr;
+    QPointer<QObject> playerProxy_;
     QTimer heartbeatTimer_;
 
     QString host_;
     int port_ = 8999;
     bool useTls_ = false;
+    bool awaitingStartTls_ = false;
+    bool hasJoinedHello_ = false;
+    bool sawSocketError_ = false;
     QString username_;
     QString room_;
     QString password_;
@@ -77,7 +85,8 @@ private:
     bool connecting_ = false;
     QString statusText_ = QStringLiteral("Disconnected");
 
-    bool suppressLocalSync_ = false;
+    QElapsedTimer suppressTimer_;
+    QElapsedTimer lastPingReplyTimer_;
     double lastObservedPosition_ = 0.0;
     double lastLatencyCalc_ = 0.0;
     double lastRtt_ = 0.0;
