@@ -10,6 +10,7 @@
 #include <QOpenGLFramebufferObject>
 #include <QQuickOpenGLUtils>
 #include <QQuickWindow>
+#include <QRunnable>
 
 namespace relay::player {
 namespace {
@@ -29,35 +30,109 @@ void onMpvRenderUpdate(void *ctx) {
     QMetaObject::invokeMethod(item, &QQuickFramebufferObject::update, Qt::QueuedConnection);
 }
 
+void freeRenderContextLocked(MpvRenderState *state) {
+    if (state && state->renderCtx) {
+        mpv_render_context_set_update_callback(state->renderCtx, nullptr, nullptr);
+        mpv_render_context_free(state->renderCtx);
+        state->renderCtx = nullptr;
+    }
+}
+
+void notifyControllerReleased(const QPointer<MpvController> &ctrl) {
+    if (!ctrl) return;
+    QMetaObject::invokeMethod(ctrl.data(), "onRenderContextReleased", Qt::QueuedConnection);
+}
+
+class ReleaseRenderContextJob final : public QRunnable {
+public:
+    explicit ReleaseRenderContextJob(std::shared_ptr<MpvRenderState> state)
+        : state_(std::move(state)) {}
+
+    ~ReleaseRenderContextJob() override {
+        if (!notified_ && state_) {
+            QPointer<MpvController> ctrl;
+            {
+                std::lock_guard<std::mutex> lock(state_->renderMutex);
+                state_->releaseDispatched = false;
+                ctrl = state_->controller;
+            }
+            notifyControllerReleased(ctrl);
+        }
+    }
+
+    void run() override {
+        QPointer<MpvController> ctrl;
+        if (state_) {
+            std::lock_guard<std::mutex> lock(state_->renderMutex);
+            freeRenderContextLocked(state_.get());
+            state_->boundMpv = nullptr;
+            state_->releaseDispatched = false;
+            ctrl = state_->controller;
+        }
+        notified_ = true;
+        notifyControllerReleased(ctrl);
+    }
+
+private:
+    std::shared_ptr<MpvRenderState> state_;
+    bool notified_ = false;
+};
+
 class MpvRenderer final : public QQuickFramebufferObject::Renderer {
 public:
-    explicit MpvRenderer(std::shared_ptr<RenderCallbackGuard> guard)
-        : guard_(std::move(guard)) {}
+    MpvRenderer(std::shared_ptr<RenderCallbackGuard> guard, std::shared_ptr<MpvRenderState> state)
+        : guard_(std::move(guard))
+        , state_(std::move(state)) {}
 
     ~MpvRenderer() override {
-        freeRenderContext();
+        QPointer<MpvController> ctrl;
+        bool hadCtx = false;
+        if (state_) {
+            std::lock_guard<std::mutex> lock(state_->renderMutex);
+            hadCtx = (state_->renderCtx != nullptr);
+            freeRenderContextLocked(state_.get());
+            state_->boundMpv = nullptr;
+            state_->releaseDispatched = false;
+            ctrl = state_->controller;
+        }
+        if (hadCtx) {
+            notifyControllerReleased(ctrl);
+        }
     }
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override {
-        ensureRenderContext();
+        if (state_) {
+            std::lock_guard<std::mutex> lock(state_->renderMutex);
+            ensureRenderContextLocked();
+        }
         return new QOpenGLFramebufferObject(size);
     }
 
     void synchronize(QQuickFramebufferObject *fboItem) override {
         auto *item = static_cast<MpvItem *>(fboItem);
         MpvController *ctrl = item ? item->controller() : nullptr;
-        mpv_handle *nextMpv = ctrl ? ctrl->handle() : nullptr;
-        if (nextMpv != mpv_) {
-            freeRenderContext();
-            mpv_ = nextMpv;
+        if (!state_) return;
+
+        std::lock_guard<std::mutex> lock(state_->renderMutex);
+        mpv_handle *nextMpv = (ctrl && state_->allowCreate) ? ctrl->handle() : nullptr;
+        if (nextMpv != state_->boundMpv) {
+            freeRenderContextLocked(state_.get());
+            state_->boundMpv = nextMpv;
         }
-        ensureRenderContext();
+        ensureRenderContextLocked();
     }
 
     void render() override {
-        if (!renderCtx_) return;
+        mpv_render_context *ctx = nullptr;
+        if (state_) {
+            std::lock_guard<std::mutex> lock(state_->renderMutex);
+            if (state_->allowCreate) {
+                ctx = state_->renderCtx;
+            }
+        }
+        if (!ctx) return;
 
-        mpv_render_context_update(renderCtx_);
+        mpv_render_context_update(ctx);
 
         QOpenGLFramebufferObject *fbo = framebufferObject();
         if (!fbo) return;
@@ -75,13 +150,14 @@ public:
             {MPV_RENDER_PARAM_FLIP_Y, &flipY},
             {MPV_RENDER_PARAM_INVALID, nullptr},
         };
-        mpv_render_context_render(renderCtx_, params);
+        mpv_render_context_render(ctx, params);
         QQuickOpenGLUtils::resetOpenGLState();
     }
 
 private:
-    void ensureRenderContext() {
-        if (renderCtx_ || !mpv_ || !QOpenGLContext::currentContext()) {
+    void ensureRenderContextLocked() {
+        if (!state_ || state_->renderCtx || !state_->allowCreate || !state_->boundMpv ||
+            !QOpenGLContext::currentContext()) {
             return;
         }
 
@@ -97,54 +173,138 @@ private:
             {MPV_RENDER_PARAM_INVALID, nullptr},
         };
 
-        const int rc = mpv_render_context_create(&renderCtx_, mpv_, params);
+        mpv_render_context *ctx = nullptr;
+        const int rc = mpv_render_context_create(&ctx, state_->boundMpv, params);
         if (rc < 0) {
             qCCritical(relayMpv) << "mpv_render_context_create() failed:" << mpv_error_string(rc);
-            renderCtx_ = nullptr;
             return;
         }
 
-        mpv_render_context_set_update_callback(renderCtx_, &onMpvRenderUpdate, guard_.get());
-    }
-
-    void freeRenderContext() {
-        if (renderCtx_) {
-            mpv_render_context_set_update_callback(renderCtx_, nullptr, nullptr);
-            mpv_render_context_free(renderCtx_);
-            renderCtx_ = nullptr;
-        }
+        state_->renderCtx = ctx;
+        mpv_render_context_set_update_callback(state_->renderCtx, &onMpvRenderUpdate, guard_.get());
     }
 
     std::shared_ptr<RenderCallbackGuard> guard_;
-    mpv_handle *mpv_ = nullptr;
-    mpv_render_context *renderCtx_ = nullptr;
+    std::shared_ptr<MpvRenderState> state_;
 };
 
-} // namespace
+}
+
+bool MpvRenderState::hasActiveRenderContext() const {
+    std::lock_guard<std::mutex> lock(renderMutex);
+    return renderCtx != nullptr;
+}
+
+bool MpvRenderState::dispatchRelease(bool disallowCreate) {
+    QPointer<QQuickWindow> targetWin;
+    bool hasCtx = false;
+    {
+        std::lock_guard<std::mutex> lock(renderMutex);
+        if (disallowCreate) {
+            allowCreate = false;
+        }
+        hasCtx = (renderCtx != nullptr);
+        if (hasCtx && !releaseDispatched) {
+            QQuickWindow *candidate = (itemAlive && item && item->window()) ? item->window() : window.data();
+            if (candidate && candidate->isSceneGraphInitialized()) {
+                releaseDispatched = true;
+                targetWin = candidate;
+            }
+        }
+    }
+    if (targetWin) {
+        targetWin->scheduleRenderJob(new ReleaseRenderContextJob(shared_from_this()),
+                                     QQuickWindow::BeforeSynchronizingStage);
+        targetWin->update();
+    }
+    return hasCtx;
+}
+
+bool MpvRenderState::prepareForMpvDestroy() {
+    return dispatchRelease(true);
+}
+
+void MpvRenderState::resumeAfterMpvRecreate() {
+    QPointer<MpvItem> target;
+    {
+        std::lock_guard<std::mutex> lock(renderMutex);
+        allowCreate = true;
+        if (itemAlive && item) {
+            target = item;
+        }
+    }
+    if (target) {
+        target->update();
+    }
+}
 
 MpvItem::MpvItem(QQuickItem *parent)
     : QQuickFramebufferObject(parent)
-    , guard_(std::make_shared<RenderCallbackGuard>()) {
+    , guard_(std::make_shared<RenderCallbackGuard>())
+    , state_(std::make_shared<MpvRenderState>()) {
     guard_->item = this;
+    state_->item = this;
     setTextureFollowsItemSize(true);
     setAcceptHoverEvents(true);
 }
 
 MpvItem::~MpvItem() {
-    std::lock_guard<std::mutex> lock(guard_->mutex);
-    guard_->alive = false;
-    guard_->item.clear();
+    {
+        std::lock_guard<std::mutex> lock(guard_->mutex);
+        guard_->alive = false;
+        guard_->item.clear();
+    }
+    bool hasCtx = false;
+    {
+        std::lock_guard<std::mutex> lock(state_->renderMutex);
+        state_->itemAlive = false;
+        state_->item.clear();
+        state_->allowCreate = false;
+        hasCtx = (state_->renderCtx != nullptr);
+    }
+    if (hasCtx) {
+        state_->dispatchRelease(false);
+    } else if (controller_) {
+        controller_->unregisterRenderHost(state_.get());
+    }
 }
 
 QQuickFramebufferObject::Renderer *MpvItem::createRenderer() const {
-    return new MpvRenderer(guard_);
+    return new MpvRenderer(guard_, state_);
+}
+
+void MpvItem::itemChange(ItemChange change, const ItemChangeData &value) {
+    QQuickFramebufferObject::itemChange(change, value);
+    if (change == ItemSceneChange) {
+        if (value.window) {
+            std::lock_guard<std::mutex> lock(state_->renderMutex);
+            state_->window = value.window;
+        } else {
+            state_->dispatchRelease(false);
+        }
+    }
+}
+
+void MpvItem::releaseResources() {
+    QQuickFramebufferObject::releaseResources();
+    state_->dispatchRelease(false);
 }
 
 void MpvItem::setController(MpvController *controller) {
     if (controller_ == controller) return;
+    if (controller_) {
+        controller_->unregisterRenderHost(state_.get());
+    }
     controller_ = controller;
+    {
+        std::lock_guard<std::mutex> lock(state_->renderMutex);
+        state_->controller = controller;
+    }
+    if (controller_) {
+        controller_->registerRenderHost(state_);
+    }
     emit controllerChanged();
     update();
 }
 
-} // namespace relay::player
+}

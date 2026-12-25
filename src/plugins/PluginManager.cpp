@@ -374,4 +374,4 @@ bool PluginManager::openUserPluginsDir() const {
     return QDesktopServices::openUrl(QUrl::fromLocalFile(userPluginsDir_));
 }
 
-} // namespace relay::plugins
+}

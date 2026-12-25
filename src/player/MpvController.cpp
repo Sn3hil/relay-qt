@@ -1,8 +1,10 @@
 #include "player/MpvController.h"
 #include "core/Log.h"
+#include "core/MpvConfigResolver.h"
 
 #include <mpv/client.h>
 
+#include <QColor>
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
@@ -23,6 +25,12 @@ enum ObservedProp : quint64 {
     PropVolume,
     PropMute,
     PropSpeed,
+    PropBrightness,
+    PropContrast,
+    PropGamma,
+    PropSaturation,
+    PropHue,
+    PropSubPos,
     PropAudioDelay,
     PropSubDelay,
     PropSubVisibility,
@@ -74,7 +82,7 @@ bool mpvMapFlag(const mpv_node_list *list, const char *key, bool fallback = fals
     return fallback;
 }
 
-} // namespace
+}
 
 MpvController::MpvController(relay::core::Config *config, QObject *parent)
     : relay::core::PlayerBackend(parent)
@@ -86,7 +94,37 @@ MpvController::MpvController(relay::core::Config *config, QObject *parent)
 }
 
 MpvController::~MpvController() {
+    pendingLoadStream_.reset();
+    pendingMpvRecreate_ = false;
+    renderHosts_.clear();
     destroyMpv();
+}
+
+void MpvController::registerRenderHost(const std::weak_ptr<MpvRenderHost> &host) {
+    pruneRenderHosts();
+    auto locked = host.lock();
+    if (!locked) return;
+    for (const auto &existing : renderHosts_) {
+        if (existing.lock().get() == locked.get()) return;
+    }
+    renderHosts_.append(host);
+}
+
+void MpvController::unregisterRenderHost(const MpvRenderHost *host) {
+    renderHosts_.erase(
+        std::remove_if(renderHosts_.begin(), renderHosts_.end(),
+                       [host](const std::weak_ptr<MpvRenderHost> &w) {
+                           auto locked = w.lock();
+                           return !locked || locked.get() == host;
+                       }),
+        renderHosts_.end());
+}
+
+void MpvController::pruneRenderHosts() {
+    renderHosts_.erase(
+        std::remove_if(renderHosts_.begin(), renderHosts_.end(),
+                       [](const std::weak_ptr<MpvRenderHost> &w) { return w.expired(); }),
+        renderHosts_.end());
 }
 
 void MpvController::destroyMpv() {
@@ -132,6 +170,12 @@ void MpvController::initMpv() {
     mpv_observe_property(mpv_, PropVolume, "volume", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv_, PropMute, "mute", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv_, PropSpeed, "speed", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropBrightness, "brightness", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropContrast, "contrast", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropGamma, "gamma", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropSaturation, "saturation", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropHue, "hue", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropSubPos, "sub-pos", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv_, PropAudioDelay, "audio-delay", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv_, PropSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv_, PropSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
@@ -226,10 +270,63 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
         }
     }
 
+    if (osdTheme_.has_value()) {
+        applyOsdThemeInternal();
+    }
+
     emit configResolvedChanged();
 }
 
+void MpvController::applyOsdThemeInternal() {
+    if (!mpv_ || !osdTheme_.has_value()) return;
+    const OsdThemeState &st = *osdTheme_;
+    const double dpr = std::max(1.0, st.devicePixelRatio);
+
+    const auto normalizeColor = [](const QString &raw, const QString &fallback) {
+        const QColor c = QColor::fromString(raw);
+        return c.isValid() ? c.name(QColor::HexArgb).toUpper() : fallback;
+    };
+
+    if (!st.fontFamily.trimmed().isEmpty()) {
+        setMpvPropertyString("osd-font", st.fontFamily.trimmed());
+    }
+    setMpvPropertyString("osd-scale-by-window", QStringLiteral("no"));
+    setMpvPropertyString("osd-border-style", QStringLiteral("background-box"));
+    setMpvPropertyString("osd-border-size", QString::number(qMax(4, qRound(6.0 * dpr))));
+    setMpvPropertyString("osd-shadow-offset", QStringLiteral("0"));
+    setMpvPropertyString("osd-font-size", QString::number(qMax(10, qRound(st.fontSize * dpr))));
+    setMpvPropertyString("osd-color", normalizeColor(st.textColor, QStringLiteral("#FFFFFFFF")));
+    setMpvPropertyString("osd-back-color", normalizeColor(st.bgColor, QStringLiteral("#E8141416")));
+    setMpvPropertyString("osd-align-x", QStringLiteral("left"));
+    setMpvPropertyString("osd-align-y", QStringLiteral("top"));
+    setMpvPropertyString("osd-margin-x", QString::number(qMax(0, qRound(st.marginX * dpr))));
+    setMpvPropertyString("osd-margin-y", QString::number(qMax(0, qRound(st.marginY * dpr))));
+}
+
+void MpvController::applyOsdTheme(const QString &fontFamily,
+                                  const QString &textColor,
+                                  const QString &bgColor,
+                                  int fontSize,
+                                  int marginX,
+                                  int marginY,
+                                  double devicePixelRatio) {
+    osdTheme_ = OsdThemeState{
+        fontFamily,
+        textColor,
+        bgColor,
+        fontSize,
+        marginX,
+        marginY,
+        devicePixelRatio > 0.0 ? devicePixelRatio : 1.0,
+    };
+    applyOsdThemeInternal();
+}
+
 void MpvController::reloadConfig() {
+    if (pendingMpvRecreate_) {
+        return;
+    }
+
     const relay::core::MpvConfigMode nextMode =
         config_ ? config_->mpvConfigMode() : relay::core::MpvConfigMode::Builtin;
     const QString nextCustomPath = config_ ? config_->mpvCustomConfigPath() : QString();
@@ -244,12 +341,65 @@ void MpvController::reloadConfig() {
     }
 
     if (initTimeChanged && isIdle) {
-        destroyMpv();
-        initMpv();
+        scheduleMpvRecreate();
         return;
     }
 
     applyResolvedConfig(false);
+}
+
+void MpvController::scheduleMpvRecreate() {
+    pendingMpvRecreate_ = true;
+    emit handleChanged();
+
+    pruneRenderHosts();
+    bool anyActiveRenderCtx = false;
+    for (const auto &weakHost : renderHosts_) {
+        if (auto host = weakHost.lock()) {
+            if (host->prepareForMpvDestroy()) {
+                anyActiveRenderCtx = true;
+            }
+        }
+    }
+
+    if (!anyActiveRenderCtx) {
+        completeMpvRecreate();
+    }
+}
+
+void MpvController::onRenderContextReleased() {
+    if (!pendingMpvRecreate_) {
+        return;
+    }
+    pruneRenderHosts();
+    for (const auto &weakHost : renderHosts_) {
+        if (auto host = weakHost.lock()) {
+            if (host->hasActiveRenderContext()) {
+                return;
+            }
+        }
+    }
+    completeMpvRecreate();
+}
+
+void MpvController::completeMpvRecreate() {
+    pendingMpvRecreate_ = false;
+    destroyMpv();
+    initMpv();
+
+    pruneRenderHosts();
+    for (const auto &weakHost : renderHosts_) {
+        if (auto host = weakHost.lock()) {
+            host->resumeAfterMpvRecreate();
+        }
+    }
+    emit handleChanged();
+
+    if (pendingLoadStream_.has_value()) {
+        const PendingStream next = *pendingLoadStream_;
+        pendingLoadStream_.reset();
+        loadStream(next.url, next.startSeconds);
+    }
 }
 
 void MpvController::setMpvPropertyString(const char *name, const QString &value) {
@@ -262,6 +412,10 @@ void MpvController::setMpvPropertyString(const char *name, const QString &value)
 }
 
 void MpvController::loadStream(const QString &url, double startSeconds) {
+    if (pendingMpvRecreate_) {
+        pendingLoadStream_ = PendingStream{url, startSeconds};
+        return;
+    }
     if (!mpv_) {
         emit backendError(QStringLiteral("libmpv is not initialized"));
         return;
@@ -307,6 +461,7 @@ void MpvController::togglePause() {
 }
 
 void MpvController::stop() {
+    pendingLoadStream_.reset();
     if (!mpv_) return;
     const char *args[] = {"stop", nullptr};
     mpv_command_async(mpv_, 0, args);
@@ -350,6 +505,60 @@ void MpvController::setSpeed(double speed) {
     if (!mpv_) return;
     double s = clamped;
     mpv_set_property_async(mpv_, 0, "speed", MPV_FORMAT_DOUBLE, &s);
+}
+
+void MpvController::setBrightness(double brightness) {
+    const double clamped = std::clamp(brightness, -100.0, 100.0);
+    if (!mpv_) return;
+    double v = clamped;
+    mpv_set_property_async(mpv_, 0, "brightness", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvController::setContrast(double contrast) {
+    const double clamped = std::clamp(contrast, -100.0, 100.0);
+    if (!mpv_) return;
+    double v = clamped;
+    mpv_set_property_async(mpv_, 0, "contrast", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvController::setGamma(double gamma) {
+    const double clamped = std::clamp(gamma, -100.0, 100.0);
+    if (!mpv_) return;
+    double v = clamped;
+    mpv_set_property_async(mpv_, 0, "gamma", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvController::setSaturation(double saturation) {
+    const double clamped = std::clamp(saturation, -100.0, 100.0);
+    if (!mpv_) return;
+    double v = clamped;
+    mpv_set_property_async(mpv_, 0, "saturation", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvController::setHue(double hue) {
+    const double clamped = std::clamp(hue, -100.0, 100.0);
+    if (!mpv_) return;
+    double v = clamped;
+    mpv_set_property_async(mpv_, 0, "hue", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvController::setSubPos(double subPos) {
+    const double clamped = std::clamp(subPos, 0.0, 150.0);
+    if (!mpv_) return;
+    double v = clamped;
+    mpv_set_property_async(mpv_, 0, "sub-pos", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvController::resetVideoAdjustments() {
+    setSpeed(1.0);
+    setBrightness(0.0);
+    setContrast(0.0);
+    setGamma(0.0);
+    setSaturation(0.0);
+    setHue(0.0);
+    setSubPos(100.0);
+    setAudioDelay(0.0);
+    setSubtitleDelay(0.0);
 }
 
 QString MpvController::aspectRatioLabel() const {
@@ -633,6 +842,60 @@ void MpvController::handlePropertyChange(quint64 userdata, int format, void *dat
             }
         }
         break;
+    case PropBrightness:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double val = *static_cast<double *>(data);
+            if (val != brightness_) {
+                brightness_ = val;
+                emit brightnessChanged(brightness_);
+            }
+        }
+        break;
+    case PropContrast:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double val = *static_cast<double *>(data);
+            if (val != contrast_) {
+                contrast_ = val;
+                emit contrastChanged(contrast_);
+            }
+        }
+        break;
+    case PropGamma:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double val = *static_cast<double *>(data);
+            if (val != gamma_) {
+                gamma_ = val;
+                emit gammaChanged(gamma_);
+            }
+        }
+        break;
+    case PropSaturation:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double val = *static_cast<double *>(data);
+            if (val != saturation_) {
+                saturation_ = val;
+                emit saturationChanged(saturation_);
+            }
+        }
+        break;
+    case PropHue:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double val = *static_cast<double *>(data);
+            if (val != hue_) {
+                hue_ = val;
+                emit hueChanged(hue_);
+            }
+        }
+        break;
+    case PropSubPos:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double val = *static_cast<double *>(data);
+            if (val != subPos_) {
+                subPos_ = val;
+                emit subPosChanged(subPos_);
+            }
+        }
+        break;
     case PropAudioDelay:
         if (format == MPV_FORMAT_DOUBLE) {
             const double val = *static_cast<double *>(data);
@@ -757,4 +1020,4 @@ void MpvController::parseChapterList(const void *mpvNodePtr) {
     emit chaptersChanged();
 }
 
-} // namespace relay::player
+}

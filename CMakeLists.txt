@@ -23,7 +23,6 @@ if(RELAY_BUILD_APP)
   endif()
 endif()
 
-# Optional libmpv lookup for embedded video playback
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
   pkg_check_modules(MPV QUIET IMPORTED_TARGET mpv)
@@ -34,6 +33,7 @@ add_library(relay_core STATIC
   src/core/Log.h
   src/core/Log.cpp
   src/core/SecretStore.h
+  src/core/SecretStore.cpp
   src/core/Config.h
   src/core/Config.cpp
   src/core/MpvConfigResolver.h
@@ -70,7 +70,7 @@ set(PLATFORM_LIBS)
 if(APPLE)
   enable_language(OBJCXX)
   set(PLATFORM_SOURCES src/platform/MacPlatform.mm)
-  list(APPEND PLATFORM_LIBS "-framework Foundation" "-framework Security" "-framework IOKit")
+  list(APPEND PLATFORM_LIBS "-framework Foundation" "-framework AppKit" "-framework Security" "-framework IOKit")
 elseif(UNIX)
   set(PLATFORM_SOURCES src/platform/LinuxPlatform.cpp)
   if(Qt6DBus_FOUND)
@@ -164,11 +164,15 @@ if(RELAY_BUILD_APP AND Qt6Gui_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOU
   endif()
 
   if(APPLE)
+    set(MACOSX_BUNDLE_EXECUTABLE_NAME "Relay")
+    set(MACOSX_BUNDLE_BUNDLE_NAME "Relay")
+    set(MACOSX_BUNDLE_GUI_IDENTIFIER "dev.relay.client")
+    set(RELAY_MACOS_CODESIGN_IDENTITY "-" CACHE STRING "macOS code signing identity (- for ad-hoc)")
     set_target_properties(relay-qt PROPERTIES
       MACOSX_BUNDLE TRUE
       OUTPUT_NAME "Relay"
-      MACOSX_BUNDLE_BUNDLE_NAME "Relay"
-      MACOSX_BUNDLE_GUI_IDENTIFIER "dev.relay.client"
+      MACOSX_BUNDLE_BUNDLE_NAME "${MACOSX_BUNDLE_BUNDLE_NAME}"
+      MACOSX_BUNDLE_GUI_IDENTIFIER "${MACOSX_BUNDLE_GUI_IDENTIFIER}"
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in"
     )
   endif()
@@ -221,7 +225,7 @@ qt_deploy_runtime_dependencies(
     # 130+ Qt/libmpv binaries; use NO_OVERWRITE and a single ad-hoc bundle sign.
     install(CODE "
       execute_process(
-        COMMAND codesign --force --deep --sign - \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Relay.app\"
+        COMMAND codesign --force --deep --sign \"${RELAY_MACOS_CODESIGN_IDENTITY}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Relay.app\"
         RESULT_VARIABLE _relay_codesign_rc
       )
       if(NOT _relay_codesign_rc EQUAL 0)
@@ -240,7 +244,6 @@ else()
   message(STATUS "Qt6 Quick/QuickControls2 not found or RELAY_BUILD_APP=OFF; skipping relay-qt GUI target (core + tests still enabled)")
 endif()
 
-# Headless Unit Tests (QT_QPA_PLATFORM=offscreen)
 if(RELAY_BUILD_TESTS)
   enable_testing()
 

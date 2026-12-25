@@ -30,7 +30,7 @@ QString withOptionalAccountId(const QString &path, std::optional<int> accountId)
     return QStringLiteral("%1?account_id=%2").arg(path).arg(*accountId);
 }
 
-} // namespace
+}
 
 RelayClient::RelayClient(Config *config,
                          AuthManager *auth,
@@ -451,4 +451,4 @@ void RelayClient::fetchNextEpisode(int accountId, int torrentId, int fileId) {
                       });
 }
 
-} // namespace relay::core
+}

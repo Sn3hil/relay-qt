@@ -7,6 +7,7 @@ Item {
     id: root
     required property var theme
     required property var appController
+    property bool macTitlebarOverlay: false
 
     property int selectedEpisodeIndex: -1
     property bool seasonMenuOpen: false
@@ -112,7 +113,8 @@ Item {
                     id: backPill
                     anchors.top: parent.top
                     anchors.left: parent.left
-                    anchors.margins: 24
+                    anchors.topMargin: root.macTitlebarOverlay ? 44 : 24
+                    anchors.leftMargin: 24
                     implicitWidth: backRow.implicitWidth + 24
                     implicitHeight: Math.max(32, theme.sp(36))
                     radius: implicitHeight / 2
@@ -240,7 +242,9 @@ Item {
                         Layout.preferredWidth: root.activeEpisode
                                                ? (root.width < 820 ? theme.sp(240) : theme.sp(460))
                                                : (root.width < 820 ? theme.sp(168) : theme.sp(258))
-                        Layout.preferredHeight: root.width < 820 ? theme.sp(220) : theme.sp(316)
+                        Layout.preferredHeight: root.activeEpisode
+                                                ? (root.width < 820 ? theme.sp(220) : theme.sp(316))
+                                                : (root.width < 820 ? theme.sp(252) : theme.sp(387))
                         radius: 22
                         color: theme.surfaceElevated
 
@@ -261,7 +265,7 @@ Item {
                                 : appController.selectedShowPosterUrl,
                                 22,
                                 root.activeEpisode ? 460 : 258,
-                                316)
+                                root.activeEpisode ? 316 : 387)
                         }
                     }
 

@@ -297,4 +297,4 @@ void Config::setPluginSettingValue(const QString &pluginId, const QString &key, 
     emit pluginSettingsChanged(pluginId);
 }
 
-} // namespace relay::core
+}

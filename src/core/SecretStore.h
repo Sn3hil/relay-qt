@@ -1,21 +1,19 @@
 #pragma once
 
 #include <QHash>
+#include <QMutex>
 #include <QString>
 
 #include <optional>
 
 namespace relay::core {
 
-/// Platform-agnostic interface for storing sensitive credentials (OAuth tokens, API keys).
 class SecretStore {
 public:
     virtual ~SecretStore() = default;
 
-    /// Human-readable backend name (e.g. "macOS Keychain", "Secret Service", "memory").
     virtual QString backendName() const = 0;
 
-    /// False when no OS keyring exists and credentials live only for the current session.
     virtual bool isPersistent() const = 0;
 
     virtual std::optional<QString> readSecret(const QString &key, QString *errorOut = nullptr) = 0;
@@ -23,7 +21,6 @@ public:
     virtual bool deleteSecret(const QString &key, QString *errorOut = nullptr) = 0;
 };
 
-/// Ephemeral in-memory SecretStore used in tests and as fallback when no OS keyring is running.
 class MemorySecretStore final : public SecretStore {
 public:
     QString backendName() const override { return QStringLiteral("memory"); }
@@ -52,4 +49,27 @@ private:
     QHash<QString, QString> secrets_;
 };
 
-} // namespace relay::core
+/// User-private persistent SecretStore saved with owner-only (0600) permissions.
+class FileSecretStore final : public SecretStore {
+public:
+    explicit FileSecretStore(QString filePath = defaultFilePath());
+
+    static QString defaultFilePath();
+
+    QString backendName() const override { return QStringLiteral("Private file (0600)"); }
+    bool isPersistent() const override { return true; }
+    QString filePath() const { return filePath_; }
+
+    std::optional<QString> readSecret(const QString &key, QString *errorOut = nullptr) override;
+    bool writeSecret(const QString &key, const QString &value, QString *errorOut = nullptr) override;
+    bool deleteSecret(const QString &key, QString *errorOut = nullptr) override;
+
+private:
+    bool loadAll(QHash<QString, QString> &out, QString *errorOut) const;
+    bool saveAll(const QHash<QString, QString> &secrets, QString *errorOut) const;
+
+    QString filePath_;
+    mutable QMutex mutex_;
+};
+
+}

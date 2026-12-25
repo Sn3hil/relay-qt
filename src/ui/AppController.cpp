@@ -84,7 +84,7 @@ QVariantMap makeShowSlideMap(const relay::core::TvShowSummary &s) {
     };
 }
 
-} // namespace
+}
 
 AppController::AppController(relay::core::Config *config,
                              relay::core::AuthManager *auth,
@@ -485,7 +485,6 @@ void AppController::rebuildRandomCatalog() {
         homeShows_.append(makeShowSlideMap(s));
     }
 
-    // Hero picks: prefer items with backdrops first, then fill up to 5 from shuffled items
     auto pickFiveSlides = [](const QVariantList &source) {
         QVariantList withBackdrop;
         QVariantList withoutBackdrop;
@@ -598,4 +597,4 @@ QVariantMap makeShowSlideMap(const relay::core::TvShowSummary &s) {
     };
 }
 
-} // namespace relay::ui
+}

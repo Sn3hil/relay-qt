@@ -1,19 +1,28 @@
 #pragma once
 
 #include "core/Config.h"
-#include "core/MpvConfigResolver.h"
 #include "core/PlayerBackend.h"
 
+#include <QList>
 #include <QSet>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <memory>
+#include <optional>
+
 struct mpv_handle;
 
 namespace relay::player {
 
-/// libmpv-backed implementation of PlayerBackend.
+struct MpvRenderHost {
+    virtual ~MpvRenderHost() = default;
+    virtual bool hasActiveRenderContext() const = 0;
+    virtual bool prepareForMpvDestroy() = 0;
+    virtual void resumeAfterMpvRecreate() = 0;
+};
+
 /// Thread-safe event pumping via mpv_set_wakeup_callback -> Qt::QueuedConnection.
 class MpvController final : public relay::core::PlayerBackend {
     Q_OBJECT
@@ -24,6 +33,12 @@ class MpvController final : public relay::core::PlayerBackend {
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ isMuted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
+    Q_PROPERTY(double brightness READ brightness WRITE setBrightness NOTIFY brightnessChanged)
+    Q_PROPERTY(double contrast READ contrast WRITE setContrast NOTIFY contrastChanged)
+    Q_PROPERTY(double gamma READ gamma WRITE setGamma NOTIFY gammaChanged)
+    Q_PROPERTY(double saturation READ saturation WRITE setSaturation NOTIFY saturationChanged)
+    Q_PROPERTY(double hue READ hue WRITE setHue NOTIFY hueChanged)
+    Q_PROPERTY(double subPos READ subPos WRITE setSubPos NOTIFY subPosChanged)
     Q_PROPERTY(double audioDelay READ audioDelay WRITE setAudioDelay NOTIFY audioDelayChanged)
     Q_PROPERTY(double subDelay READ subDelay WRITE setSubtitleDelay NOTIFY subDelayChanged)
     Q_PROPERTY(bool subVisible READ isSubVisible WRITE setSubVisible NOTIFY subVisibleChanged)
@@ -41,7 +56,10 @@ public:
     explicit MpvController(relay::core::Config *config, QObject *parent = nullptr);
     ~MpvController() override;
 
-    mpv_handle *handle() const { return mpv_; }
+    mpv_handle *handle() const { return pendingMpvRecreate_ ? nullptr : mpv_; }
+
+    void registerRenderHost(const std::weak_ptr<MpvRenderHost> &host);
+    void unregisterRenderHost(const MpvRenderHost *host);
 
     void loadStream(const QString &url, double startSeconds) override;
     Q_INVOKABLE void play() override;
@@ -59,6 +77,12 @@ public:
     double volume() const { return volume_; }
     bool isMuted() const { return muted_; }
     double speed() const { return speed_; }
+    double brightness() const { return brightness_; }
+    double contrast() const { return contrast_; }
+    double gamma() const { return gamma_; }
+    double saturation() const { return saturation_; }
+    double hue() const { return hue_; }
+    double subPos() const { return subPos_; }
     double audioDelay() const { return audioDelay_; }
     double subDelay() const { return subDelay_; }
     bool isSubVisible() const { return subVisible_; }
@@ -76,6 +100,20 @@ public:
     Q_INVOKABLE void setVolume(double vol);
     Q_INVOKABLE void setMuted(bool muted);
     Q_INVOKABLE void setSpeed(double speed);
+    Q_INVOKABLE void setBrightness(double brightness);
+    Q_INVOKABLE void setContrast(double contrast);
+    Q_INVOKABLE void setGamma(double gamma);
+    Q_INVOKABLE void setSaturation(double saturation);
+    Q_INVOKABLE void setHue(double hue);
+    Q_INVOKABLE void setSubPos(double subPos);
+    Q_INVOKABLE void resetVideoAdjustments();
+    Q_INVOKABLE void applyOsdTheme(const QString &fontFamily,
+                                   const QString &textColor,
+                                   const QString &bgColor,
+                                   int fontSize,
+                                   int marginX,
+                                   int marginY,
+                                   double devicePixelRatio = 1.0);
     Q_INVOKABLE void cycleAspectRatio();
     Q_INVOKABLE void setAudioTrack(int id);
     Q_INVOKABLE void setSubtitleTrack(int id);
@@ -87,13 +125,18 @@ public:
     Q_INVOKABLE bool handleKeyInput(int qtKey, int qtModifiers, const QString &text = QString());
     Q_INVOKABLE void reloadConfig();
 
-    /// Captures a screenshot of the active frame to filePath (for plugin bridge & user shortcuts).
     Q_INVOKABLE QVariantMap captureScreenshot(const QString &filePath, bool includeSubtitles = true);
 
 signals:
     void volumeChanged(double volume);
     void mutedChanged(bool muted);
     void speedChanged(double speed);
+    void brightnessChanged(double brightness);
+    void contrastChanged(double contrast);
+    void gammaChanged(double gamma);
+    void saturationChanged(double saturation);
+    void hueChanged(double hue);
+    void subPosChanged(double subPos);
     void audioDelayChanged(double seconds);
     void subDelayChanged(double seconds);
     void subVisibleChanged(bool visible);
@@ -101,15 +144,36 @@ signals:
     void chaptersChanged();
     void configResolvedChanged();
     void aspectRatioChanged();
+    void handleChanged();
 
 private slots:
     void drainEvents();
+    void onRenderContextReleased();
 
 private:
+    struct PendingStream {
+        QString url;
+        double startSeconds = 0.0;
+    };
+
+    struct OsdThemeState {
+        QString fontFamily;
+        QString textColor;
+        QString bgColor;
+        int fontSize = 14;
+        int marginX = 20;
+        int marginY = 76;
+        double devicePixelRatio = 1.0;
+    };
+
     static void onWakeup(void *ctx);
     void initMpv();
     void destroyMpv();
+    void scheduleMpvRecreate();
+    void completeMpvRecreate();
+    void pruneRenderHosts();
     void applyResolvedConfig(bool initialSetup);
+    void applyOsdThemeInternal();
     static QString qtKeyToMpvKey(int qtKey, int qtModifiers, const QString &text);
     void setMpvPropertyString(const char *name, const QString &value);
     void handlePropertyChange(quint64 userdata, int format, void *data);
@@ -126,9 +190,16 @@ private:
     double volume_ = 100.0;
     bool muted_ = false;
     double speed_ = 1.0;
+    double brightness_ = 0.0;
+    double contrast_ = 0.0;
+    double gamma_ = 0.0;
+    double saturation_ = 0.0;
+    double hue_ = 0.0;
+    double subPos_ = 100.0;
     double audioDelay_ = 0.0;
     double subDelay_ = 0.0;
     bool subVisible_ = true;
+    std::optional<OsdThemeState> osdTheme_;
 
     QVariantList audioTracks_;
     QVariantList subtitleTracks_;
@@ -143,6 +214,9 @@ private:
     int aspectPresetIndex_ = 0;
     relay::core::MpvConfigMode lastInitMode_ = relay::core::MpvConfigMode::Builtin;
     QString lastInitCustomPath_;
+    QList<std::weak_ptr<MpvRenderHost>> renderHosts_;
+    bool pendingMpvRecreate_ = false;
+    std::optional<PendingStream> pendingLoadStream_;
 };
 
-} // namespace relay::player
+}

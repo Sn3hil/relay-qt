@@ -15,7 +15,7 @@ QString findOptionValue(const MpvResolvedConfig &cfg, const QString &key) {
     return {};
 }
 
-} // namespace
+}
 
 class TestMpvConfigResolver : public QObject {
     Q_OBJECT
@@ -32,6 +32,9 @@ private slots:
             "# User mpv config\n"
             "vo=gpu-next\n"
             "osc=yes\n"
+            "osd-bar=yes\n"
+            "osd-level=3\n"
+            "osd-font=Comic Sans MS\n"
             "fullscreen\n"
             "deband=yes # inline comment\n"
             "alang=\"jpn,eng\"\n"
@@ -52,6 +55,9 @@ private slots:
 
         QCOMPARE(findOptionValue(resolved, QStringLiteral("vo")), QStringLiteral("libmpv"));
         QCOMPARE(findOptionValue(resolved, QStringLiteral("osc")), QStringLiteral("no"));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("osd-bar")), QStringLiteral("no"));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("osd-level")), QStringLiteral("0"));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("osd-border-style")), QStringLiteral("background-box"));
         QCOMPARE(findOptionValue(resolved, QStringLiteral("keep-open")), QStringLiteral("yes"));
         QCOMPARE(findOptionValue(resolved, QStringLiteral("deband")), QStringLiteral("yes"));
         QCOMPARE(findOptionValue(resolved, QStringLiteral("alang")), QStringLiteral("jpn,eng"));

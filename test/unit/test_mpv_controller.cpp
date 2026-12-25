@@ -3,10 +3,14 @@
 
 #include <QDir>
 #include <QFile>
+#include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 #include <mpv/client.h>
+
+#include <memory>
 
 using namespace relay::core;
 using namespace relay::player;
@@ -46,6 +50,41 @@ private slots:
 
         controller.setSpeed(1.5);
         QTRY_COMPARE(controller.speed(), 1.5);
+
+        controller.setBrightness(12);
+        QTRY_COMPARE(controller.brightness(), 12.0);
+        controller.setContrast(-8);
+        QTRY_COMPARE(controller.contrast(), -8.0);
+        controller.setGamma(5);
+        QTRY_COMPARE(controller.gamma(), 5.0);
+        controller.setSaturation(15);
+        QTRY_COMPARE(controller.saturation(), 15.0);
+        controller.setHue(-10);
+        QTRY_COMPARE(controller.hue(), -10.0);
+        controller.setSubPos(85);
+        QTRY_COMPARE(controller.subPos(), 85.0);
+
+        controller.resetVideoAdjustments();
+        QTRY_COMPARE(controller.speed(), 1.0);
+        QTRY_COMPARE(controller.brightness(), 0.0);
+        QTRY_COMPARE(controller.contrast(), 0.0);
+        QTRY_COMPARE(controller.gamma(), 0.0);
+        QTRY_COMPARE(controller.saturation(), 0.0);
+        QTRY_COMPARE(controller.hue(), 0.0);
+        QTRY_COMPARE(controller.subPos(), 100.0);
+
+        controller.applyOsdTheme(QStringLiteral("Manrope"),
+                                 QStringLiteral("#FFFFFF"),
+                                 QStringLiteral("#E8141416"),
+                                 14, 20, 98, 2.0);
+        char *osdBar = mpv_get_property_string(controller.handle(), "osd-bar");
+        QVERIFY(osdBar != nullptr);
+        QCOMPARE(QString::fromUtf8(osdBar), QStringLiteral("no"));
+        mpv_free(osdBar);
+        char *osdStyle = mpv_get_property_string(controller.handle(), "osd-border-style");
+        QVERIFY(osdStyle != nullptr);
+        QCOMPARE(QString::fromUtf8(osdStyle), QStringLiteral("background-box"));
+        mpv_free(osdStyle);
 
         QCOMPARE(controller.aspectRatioLabel(), QStringLiteral("Auto"));
         controller.cycleAspectRatio();
@@ -123,6 +162,57 @@ private slots:
         } else {
             qputenv("XDG_CONFIG_HOME", oldXdg);
         }
+    }
+
+    void defersDestroyUntilActiveRenderContextsRelease() {
+        struct FakeRenderHost final : public MpvRenderHost {
+            bool active = true;
+            int prepareCalls = 0;
+            int resumeCalls = 0;
+
+            bool hasActiveRenderContext() const override { return active; }
+            bool prepareForMpvDestroy() override {
+                ++prepareCalls;
+                return active;
+            }
+            void resumeAfterMpvRecreate() override { ++resumeCalls; }
+        };
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString mpvConfPath = dir.filePath(QStringLiteral("custom.conf"));
+        QFile f(mpvConfPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        f.write("volume=55\n");
+        f.close();
+
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        MpvController controller(&cfg);
+        mpv_handle *initialHandle = controller.handle();
+        QVERIFY(initialHandle != nullptr);
+
+        auto host = std::make_shared<FakeRenderHost>();
+        controller.registerRenderHost(host);
+
+        QSignalSpy handleSpy(&controller, &MpvController::handleChanged);
+        cfg.setMpvCustomConfigPath(mpvConfPath);
+        cfg.setMpvConfigMode(MpvConfigMode::CustomFile);
+
+        // Teardown must block binding new contexts and wait until the host frees its render context.
+        QCOMPARE(host->prepareCalls, 1);
+        QVERIFY(controller.handle() == nullptr);
+        QCOMPARE(handleSpy.count(), 1);
+
+        cfg.setMpvVolume(73);
+        QVERIFY(controller.handle() == nullptr);
+
+        host->active = false;
+        QMetaObject::invokeMethod(&controller, "onRenderContextReleased", Qt::QueuedConnection);
+
+        QTRY_VERIFY(controller.handle() != nullptr);
+        QCOMPARE(host->resumeCalls, 1);
+        QCOMPARE(handleSpy.count(), 2);
+        QTRY_COMPARE(controller.volume(), 73.0);
     }
 };
 

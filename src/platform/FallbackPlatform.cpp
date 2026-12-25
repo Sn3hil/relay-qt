@@ -12,10 +12,10 @@ public:
     void setPlaybackIdleInhibited(bool) override {}
 };
 
-} // namespace
+}
 
 std::unique_ptr<PlatformIntegration> createPlatformIntegration() {
     return std::make_unique<FallbackPlatform>();
 }
 
-} // namespace relay::platform
+}

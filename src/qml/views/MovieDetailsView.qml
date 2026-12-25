@@ -7,6 +7,7 @@ Item {
     id: root
     required property var theme
     required property var appController
+    property bool macTitlebarOverlay: false
     property string movieGroupKey: ""
 
     signal backRequested()
@@ -114,7 +115,8 @@ Item {
                     id: backPill
                     anchors.top: parent.top
                     anchors.left: parent.left
-                    anchors.margins: 24
+                    anchors.topMargin: root.macTitlebarOverlay ? 44 : 24
+                    anchors.leftMargin: 24
                     implicitWidth: backRow.implicitWidth + 24
                     implicitHeight: Math.max(32, theme.sp(36))
                     radius: implicitHeight / 2
@@ -176,7 +178,7 @@ Item {
 
                     Rectangle {
                         Layout.preferredWidth: root.width < 760 ? theme.sp(168) : theme.sp(258)
-                        Layout.preferredHeight: root.width < 760 ? theme.sp(224) : theme.sp(342)
+                        Layout.preferredHeight: root.width < 760 ? theme.sp(252) : theme.sp(387)
                         radius: 22
                         color: theme.surfaceElevated
 
@@ -184,7 +186,7 @@ Item {
                             anchors.fill: parent
                             radius: 22
                             source: root.movieData
-                                    ? appController.thumbnailSource(root.movieData.posterUrl, 22, 258, 342)
+                                    ? appController.thumbnailSource(root.movieData.posterUrl, 22, 258, 387)
                                     : ""
                         }
 
@@ -323,6 +325,10 @@ Item {
             }
 
             ColumnLayout {
+                id: moreSection
+                readonly property int cardW: Math.round(178 * theme.uiScale)
+                readonly property int cardH: Math.round(267 * theme.uiScale)
+                readonly property int cardHoverPad: Math.max(8, Math.ceil(cardH * 0.025))
                 visible: (appController.homeMovies || []).length > 1
                 Layout.fillWidth: true
                 Layout.leftMargin: theme.sp(39)
@@ -340,15 +346,21 @@ Item {
 
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.round(236 * theme.uiScale) + 12
+                    Layout.topMargin: -parent.cardHoverPad
+                    Layout.leftMargin: -parent.cardHoverPad
+                    Layout.rightMargin: -parent.cardHoverPad
+                    Layout.preferredHeight: parent.cardH + parent.cardHoverPad * 2
+                    clip: true
 
                     ListView {
                         id: moreList
                         anchors.fill: parent
+                        anchors.leftMargin: moreSection.cardHoverPad
+                        anchors.rightMargin: moreSection.cardHoverPad
                         orientation: ListView.Horizontal
                         spacing: theme.sp(22)
                         cacheBuffer: 420
-                        clip: true
+                        clip: false
                         activeFocusOnTab: count > 0
                         model: appController.homeMovies
 
@@ -386,8 +398,8 @@ Item {
 
                             readonly property bool notCurrent: modelData.groupKey !== root.movieGroupKey
                             visible: notCurrent
-                            width: visible ? Math.round(178 * theme.uiScale) : 0
-                            height: Math.round(236 * theme.uiScale)
+                            width: visible ? moreSection.cardW : 0
+                            height: moreSection.cardH + moreSection.cardHoverPad * 2
 
                             function activate() {
                                 if (!visible) return;
@@ -397,14 +409,16 @@ Item {
                             }
 
                             PosterCard {
-                                anchors.fill: parent
-                                cardWidth: Math.round(178 * theme.uiScale)
-                                cardHeight: Math.round(236 * theme.uiScale)
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: moreSection.cardW
+                                height: moreSection.cardH
+                                cardWidth: moreSection.cardW
+                                cardHeight: moreSection.cardH
                                 theme: root.theme
                                 keyboardFocused: moreList.activeFocus && moreList.currentIndex === moreDel.index
                                 title: moreDel.modelData.title || ""
                                 subtitle: moreDel.modelData.year || ""
-                                imageUrl: appController.thumbnailSource(moreDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 236)
+                                imageUrl: appController.thumbnailSource(moreDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 267)
                                 showProgress: (moreDel.modelData.percent || 0) > 0
                                 progressPercent: moreDel.modelData.percent || 0
                                 onClicked: moreDel.activate()
@@ -415,6 +429,8 @@ Item {
                     CarouselNavButtons {
                         id: moreNav
                         anchors.fill: parent
+                        anchors.leftMargin: moreSection.cardHoverPad
+                        anchors.rightMargin: moreSection.cardHoverPad
                         theme: root.theme
                         targetList: moreList
                         outerFlickable: scroller

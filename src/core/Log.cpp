@@ -53,7 +53,7 @@ void relayMessageHandler(QtMsgType type, const QMessageLogContext &ctx, const QS
     }
 }
 
-} // namespace
+}
 
 void configureLogging(bool debugEnabled, const QString &logFilePath) {
     if (debugEnabled) {
@@ -94,4 +94,4 @@ void configureLogging(bool debugEnabled, const QString &logFilePath) {
     }
 }
 
-} // namespace relay::core
+}

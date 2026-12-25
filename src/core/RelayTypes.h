@@ -263,4 +263,4 @@ struct SyncResult {
     int filesDeleted = 0;
 };
 
-} // namespace relay::core
+}

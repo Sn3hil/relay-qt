@@ -103,4 +103,4 @@ bool SingleInstance::sendCommand(const QString &command, QString *replyOut, int 
     return true;
 }
 
-} // namespace relay::ipc
+}

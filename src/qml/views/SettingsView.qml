@@ -48,7 +48,7 @@ Item {
         onAccepted: {
             var localPath = selectedFile.toString().replace("file://", "");
             config.mpvCustomConfigPath = localPath;
-            config.mpvConfigMode = 2; // CustomFile
+            config.mpvConfigMode = 2;
         }
     }
 
@@ -1440,13 +1440,18 @@ Item {
                                     }
                                 }
 
-                                PluginSettingsForm {
+                                Loader {
                                     visible: expanded && !Boolean(modelData.settingsQmlUrl) && modelData.settingsSchema.length > 0
+                                    active: expanded && !Boolean(modelData.settingsQmlUrl) && modelData.settingsSchema.length > 0
                                     Layout.fillWidth: true
-                                    theme: root.theme
-                                    schema: modelData.settingsSchema || []
-                                    pluginApi: bridge
-                                    pluginManager: root.pluginManager
+                                    sourceComponent: Component {
+                                        PluginSettingsForm {
+                                            theme: root.theme
+                                            schema: modelData.settingsSchema || []
+                                            pluginApi: bridge
+                                            pluginManager: root.pluginManager
+                                        }
+                                    }
                                 }
                             }
                         }

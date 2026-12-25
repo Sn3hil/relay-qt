@@ -186,7 +186,7 @@ private:
     }
 };
 
-#endif // RELAY_HAS_DBUS
+#endif
 
 class LinuxPlatform final : public PlatformIntegration {
 public:
@@ -238,10 +238,10 @@ private:
 #endif
 };
 
-} // namespace
+}
 
 std::unique_ptr<PlatformIntegration> createPlatformIntegration() {
     return std::make_unique<LinuxPlatform>();
 }
 
-} // namespace relay::platform
+}

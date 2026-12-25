@@ -93,7 +93,7 @@ private:
     QByteArray buf_;
 };
 
-} // namespace
+}
 
 class TestSyncplayClient : public QObject {
     Q_OBJECT

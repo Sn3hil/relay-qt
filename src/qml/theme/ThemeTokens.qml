@@ -14,14 +14,13 @@ QtObject {
     readonly property real uiScale: appConfig ? appConfig.uiScale : 1.0
     function sp(px) { return Math.max(1, Math.round(px * uiScale)); }
 
-    // Apple Human Interface Guidelines timing & CoreAnimation / Fluid Spring Bezier curves
     readonly property int animFast: 150
     readonly property int animMedium: 220
     readonly property int animSlide: 260
-    readonly property var curveEnter: [0.16, 1.0, 0.3, 1.0, 1, 1]      // Decelerating spring-like enter
-    readonly property var curveStandard: [0.25, 0.1, 0.25, 1.0, 1, 1] // Apple CoreAnimation default easeInOut
-    readonly property var curveMicro: [0.2, 0.8, 0.2, 1.0, 1, 1]      // Snappy hover/toggle feedback
-    readonly property var curveExit: [0.4, 0.0, 1.0, 1.0, 1, 1]       // Crisp ease-in exit
+    readonly property var curveEnter: [0.16, 1.0, 0.3, 1.0, 1, 1]
+    readonly property var curveStandard: [0.25, 0.1, 0.25, 1.0, 1, 1]
+    readonly property var curveMicro: [0.2, 0.8, 0.2, 1.0, 1, 1]
+    readonly property var curveExit: [0.4, 0.0, 1.0, 1.0, 1, 1]
 
     readonly property color bgCanvas: tok("bgCanvas", "#000000")
     readonly property color surfaceDialog: tok("surfaceDialog", "#141416")

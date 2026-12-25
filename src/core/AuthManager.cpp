@@ -57,7 +57,7 @@ void writeHttpResponse(QTcpSocket *socket, int statusCode, const QByteArray &sta
     socket->disconnectFromHost();
 }
 
-} // namespace
+}
 
 AuthManager::AuthManager(Config *config,
                          std::shared_ptr<SecretStore> secretStore,
@@ -458,4 +458,4 @@ void AuthManager::exchangeAuthCode(const QString &code) {
     });
 }
 
-} // namespace relay::core
+}

@@ -92,7 +92,7 @@ int runLightCli(int argc, char *argv[]) {
     return 0;
 }
 
-} // namespace
+}
 
 int main(int argc, char *argv[]) {
     if (isLightCliInvocation(argc, argv)) {
@@ -194,6 +194,10 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl(QStringLiteral("qrc:/relay/Main.qml")));
     if (engine.rootObjects().isEmpty()) {
         return 1;
+    }
+
+    if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        platform->configureWindow(win);
     }
 
     QObject::connect(&ipc, &relay::ipc::SingleInstance::commandReceived, &app,

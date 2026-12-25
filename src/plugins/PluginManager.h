@@ -22,7 +22,6 @@
 
 namespace relay::plugins {
 
-/// Discovers, validates, enables/disables, and bridges plugins (themes, extensions, sidecars).
 class PluginManager final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList plugins READ plugins NOTIFY pluginsChanged)
@@ -101,4 +100,4 @@ private:
     QStringList discoveryWarnings_;
 };
 
-} // namespace relay::plugins
+}

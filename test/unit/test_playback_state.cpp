@@ -11,7 +11,7 @@ private slots:
     void resumeFollowsRelayThresholds() {
         QCOMPARE(computeResumeSeconds(425.9, 1400.0, false), 425);
         QCOMPARE(computeResumeSeconds(425.9, 1400.0, true), 0);
-        QCOMPARE(computeResumeSeconds(1392.0, 1400.0, false), 0); // within 10s of end
+        QCOMPARE(computeResumeSeconds(1392.0, 1400.0, false), 0);
         QCOMPARE(computeResumeSeconds(0.0, 1400.0, false), 0);
         QCOMPARE(computeResumeSeconds(120.0, 0.0, false), 0);
 

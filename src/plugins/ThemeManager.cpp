@@ -141,4 +141,4 @@ void ThemeManager::rebuildActiveTheme() {
     emit themeChanged();
 }
 
-} // namespace relay::plugins
+}

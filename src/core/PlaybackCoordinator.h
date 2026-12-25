@@ -98,4 +98,4 @@ private:
     double lastReportedPosition_ = -1.0;
 };
 
-} // namespace relay::core
+}

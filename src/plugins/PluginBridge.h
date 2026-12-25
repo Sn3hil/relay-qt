@@ -185,7 +185,6 @@ signals:
     void triggered(const QString &actionId);
 };
 
-/// Curated sandboxed bridge injected as `pluginApi` into plugin QML/JS contexts.
 class PluginBridge final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString id READ id CONSTANT)
@@ -231,4 +230,4 @@ private:
     PluginActionsProxy actions_;
 };
 
-} // namespace relay::plugins
+}

@@ -6,7 +6,7 @@ Item {
     id: root
     required property var theme
     required property var appController
-    property string mode: "movies" // "home" | "movies" | "shows"
+    property string mode: "movies"
     property int heroIndex: 0
 
     property var homeHeroItem: null
@@ -17,7 +17,8 @@ Item {
     readonly property int colGap: root.width < 680 ? 14 : theme.sp(22)
     readonly property real heroHeight: Math.max(400, Math.min(540, root.height * 0.60))
     readonly property real rowCardW: Math.round(178 * theme.uiScale)
-    readonly property real rowCardH: Math.round(236 * theme.uiScale)
+    readonly property real rowCardH: Math.round(267 * theme.uiScale)
+    readonly property int rowCardHoverPad: Math.max(8, Math.ceil(rowCardH * 0.025))
 
     readonly property bool moviesFiltered: appController.moviesModel.searchQuery.length > 0
     readonly property bool showsFiltered: appController.tvShowsModel.searchQuery.length > 0
@@ -52,44 +53,102 @@ Item {
         }
     }
 
+    function focusHomeRows() {
+        if (appController.continueWatchingModel.count > 0) {
+            return focusHorizontalList(cwList);
+        }
+        if ((appController.homeMovies || []).length > 0) {
+            return focusHorizontalList(homeMoviesList);
+        }
+        if ((appController.homeShows || []).length > 0) {
+            return focusHorizontalList(homeShowsList);
+        }
+        return false;
+    }
+
+    function focusGridCards(grid, resetIndex) {
+        if (!grid || grid.count <= 0) return false;
+        if (resetIndex || grid.currentIndex < 0 || grid.currentIndex >= grid.count) {
+            grid.currentIndex = 0;
+        }
+        grid.positionViewAtIndex(grid.currentIndex, GridView.Contain);
+        if (grid.currentItem) {
+            grid.currentItem.forceActiveFocus();
+        } else {
+            grid.forceActiveFocus();
+        }
+        return true;
+    }
+
+    function focusContentBelowHero() {
+        if (root.mode === "home") {
+            return focusHomeRows();
+        }
+        if (root.mode === "movies") {
+            return focusGridCards(moviesGrid, true);
+        }
+        if (root.mode === "shows") {
+            return focusGridCards(showsGrid, true);
+        }
+        return false;
+    }
+
+    function handleGridKeyPress(grid, filtered, heroItem, event, activateFn) {
+        if (!grid || grid.count <= 0) return;
+        if (heroItem && heroItem.ctaActiveFocus) return;
+        if (grid.currentIndex < 0) grid.currentIndex = 0;
+        if (event.key === Qt.Key_Left) {
+            event.accepted = true;
+            if (grid.currentIndex > 0) grid.currentIndex -= 1;
+            grid.positionViewAtIndex(grid.currentIndex, GridView.Contain);
+        } else if (event.key === Qt.Key_Right) {
+            event.accepted = true;
+            if (grid.currentIndex + 1 < grid.count) grid.currentIndex += 1;
+            grid.positionViewAtIndex(grid.currentIndex, GridView.Contain);
+        } else if (event.key === Qt.Key_Down) {
+            event.accepted = true;
+            if (grid.currentIndex + grid.cols < grid.count) grid.currentIndex += grid.cols;
+            else grid.currentIndex = grid.count - 1;
+            grid.positionViewAtIndex(grid.currentIndex, GridView.Contain);
+        } else if (event.key === Qt.Key_Up) {
+            event.accepted = true;
+            if (grid.currentIndex - grid.cols >= 0) {
+                grid.currentIndex -= grid.cols;
+                grid.positionViewAtIndex(grid.currentIndex, GridView.Contain);
+            } else if (!filtered && heroItem && root.featuredSlides.length > 0) {
+                grid.positionViewAtBeginning();
+                heroItem.focusCta();
+            } else {
+                root.moveFocusToTopNav();
+            }
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            event.accepted = true;
+            activateFn(grid.currentIndex);
+        }
+    }
+
     function focusPrimary(preferGrid) {
         if (root.mode === "home") {
             if (!preferGrid && homeHeroItem && root.featuredSlides.length > 0) {
                 homeScrollView.contentY = 0;
                 homeHeroItem.focusCta();
-            } else if (appController.continueWatchingModel.count > 0) {
-                focusHorizontalList(cwList);
-            } else if ((appController.homeMovies || []).length > 0) {
-                focusHorizontalList(homeMoviesList);
-            } else if ((appController.homeShows || []).length > 0) {
-                focusHorizontalList(homeShowsList);
-            } else {
+            } else if (!focusHomeRows()) {
                 root.moveFocusToTopNav();
             }
         } else if (root.mode === "movies") {
             if (!preferGrid && !root.moviesFiltered && moviesHeroItem && root.featuredSlides.length > 0) {
+                if (moviesGrid.count > 0) moviesGrid.currentIndex = 0;
                 moviesGrid.positionViewAtBeginning();
                 moviesHeroItem.focusCta();
-            } else if (moviesGrid.count > 0) {
-                if (moviesGrid.currentIndex < 0 || moviesGrid.currentIndex >= moviesGrid.count) {
-                    moviesGrid.currentIndex = 0;
-                }
-                moviesGrid.forceActiveFocus();
-                moviesGrid.positionViewAtIndex(moviesGrid.currentIndex, GridView.Contain);
-            } else {
+            } else if (!focusGridCards(moviesGrid, false)) {
                 root.moveFocusToTopNav();
             }
         } else if (root.mode === "shows") {
             if (!preferGrid && !root.showsFiltered && showsHeroItem && root.featuredSlides.length > 0) {
+                if (showsGrid.count > 0) showsGrid.currentIndex = 0;
                 showsGrid.positionViewAtBeginning();
                 showsHeroItem.focusCta();
-            } else if (showsGrid.count > 0) {
-                if (showsGrid.currentIndex < 0 || showsGrid.currentIndex >= showsGrid.count) {
-                    showsGrid.currentIndex = 0;
-                }
-                showsGrid.forceActiveFocus();
-                showsGrid.positionViewAtIndex(showsGrid.currentIndex, GridView.Contain);
-            } else {
+            } else if (!focusGridCards(showsGrid, false)) {
                 root.moveFocusToTopNav();
             }
         }
@@ -120,6 +179,7 @@ Item {
             readonly property var activeSlide: root.featuredSlides.length > 0
                 ? root.featuredSlides[Math.min(root.heroIndex, root.featuredSlides.length - 1)]
                 : null
+            readonly property bool ctaActiveFocus: heroPlayBtn.activeFocus
 
             function focusCta() {
                 heroPlayBtn.forceActiveFocus();
@@ -276,7 +336,10 @@ Item {
                             }
                         }
                         Keys.onUpPressed: root.moveFocusToTopNav()
-                        Keys.onDownPressed: root.focusPrimary(true)
+                        Keys.onDownPressed: root.focusContentBelowHero()
+                        Keys.onTabPressed: function(event) {
+                            event.accepted = root.focusContentBelowHero();
+                        }
                         Keys.onReturnPressed: triggerCta()
                         Keys.onEnterPressed: triggerCta()
                         Keys.onSpacePressed: triggerCta()
@@ -416,15 +479,21 @@ Item {
 
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: root.rowCardH + 12
+                    Layout.topMargin: -root.rowCardHoverPad
+                    Layout.leftMargin: -root.rowCardHoverPad
+                    Layout.rightMargin: -root.rowCardHoverPad
+                    Layout.preferredHeight: root.rowCardH + root.rowCardHoverPad * 2
+                    clip: true
 
                     ListView {
                         id: cwList
                         anchors.fill: parent
+                        anchors.leftMargin: root.rowCardHoverPad
+                        anchors.rightMargin: root.rowCardHoverPad
                         orientation: ListView.Horizontal
                         spacing: root.colGap
                         cacheBuffer: 420
-                        clip: true
+                        clip: false
                         activeFocusOnTab: root.mode === "home" && count > 0
                         model: root.mode === "home" ? appController.continueWatchingModel : null
 
@@ -481,7 +550,7 @@ Item {
                             required property bool upNext
 
                             width: root.rowCardW
-                            height: root.rowCardH
+                            height: root.rowCardH + root.rowCardHoverPad * 2
 
                             function activate() {
                                 cwList.currentIndex = index;
@@ -492,7 +561,9 @@ Item {
                             }
 
                             PosterCard {
-                                anchors.fill: parent
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: root.rowCardW
+                                height: root.rowCardH
                                 cardWidth: root.rowCardW
                                 cardHeight: root.rowCardH
                                 theme: root.theme
@@ -501,7 +572,7 @@ Item {
                                        ? (cwDel.showTitle + " · S" + cwDel.seasonNumber + "E" + cwDel.episodeNumber)
                                        : cwDel.title
                                 subtitle: cwDel.episodeTitle
-                                imageUrl: appController.thumbnailSource(cwDel.posterUrl, root.theme.radiusPoster, 178, 236)
+                                imageUrl: appController.thumbnailSource(cwDel.posterUrl, root.theme.radiusPoster, 178, 267)
                                 showProgress: !cwDel.upNext && cwDel.percent > 0
                                 progressPercent: cwDel.percent
                                 badgeText: cwDel.upNext ? "UP NEXT" : ""
@@ -513,6 +584,8 @@ Item {
                     CarouselNavButtons {
                         id: cwNav
                         anchors.fill: parent
+                        anchors.leftMargin: root.rowCardHoverPad
+                        anchors.rightMargin: root.rowCardHoverPad
                         theme: root.theme
                         targetList: cwList
                     }
@@ -546,15 +619,21 @@ Item {
                 Item {
                     visible: (appController.homeMovies || []).length > 0
                     Layout.fillWidth: true
-                    Layout.preferredHeight: root.rowCardH + 12
+                    Layout.topMargin: -root.rowCardHoverPad
+                    Layout.leftMargin: -root.rowCardHoverPad
+                    Layout.rightMargin: -root.rowCardHoverPad
+                    Layout.preferredHeight: root.rowCardH + root.rowCardHoverPad * 2
+                    clip: true
 
                     ListView {
                         id: homeMoviesList
                         anchors.fill: parent
+                        anchors.leftMargin: root.rowCardHoverPad
+                        anchors.rightMargin: root.rowCardHoverPad
                         orientation: ListView.Horizontal
                         spacing: root.colGap
                         cacheBuffer: 420
-                        clip: true
+                        clip: false
                         activeFocusOnTab: root.mode === "home" && count > 0
                         model: root.mode === "home" ? appController.homeMovies : []
 
@@ -598,7 +677,7 @@ Item {
                             required property var modelData
 
                             width: root.rowCardW
-                            height: root.rowCardH
+                            height: root.rowCardH + root.rowCardHoverPad * 2
 
                             function activate() {
                                 homeMoviesList.currentIndex = index;
@@ -606,14 +685,16 @@ Item {
                             }
 
                             PosterCard {
-                                anchors.fill: parent
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: root.rowCardW
+                                height: root.rowCardH
                                 cardWidth: root.rowCardW
                                 cardHeight: root.rowCardH
                                 theme: root.theme
                                 keyboardFocused: homeMoviesList.activeFocus && homeMoviesList.currentIndex === hmDel.index
                                 title: hmDel.modelData.title || ""
                                 subtitle: hmDel.modelData.year || ""
-                                imageUrl: appController.thumbnailSource(hmDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 236)
+                                imageUrl: appController.thumbnailSource(hmDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 267)
                                 showProgress: (hmDel.modelData.percent || 0) > 0
                                 progressPercent: hmDel.modelData.percent || 0
                                 badgeText: (hmDel.modelData.versionCount || 1) > 1 ? (hmDel.modelData.versionCount + " VERSIONS") : ""
@@ -625,6 +706,8 @@ Item {
                     CarouselNavButtons {
                         id: hmNav
                         anchors.fill: parent
+                        anchors.leftMargin: root.rowCardHoverPad
+                        anchors.rightMargin: root.rowCardHoverPad
                         theme: root.theme
                         targetList: homeMoviesList
                     }
@@ -658,15 +741,21 @@ Item {
                 Item {
                     visible: (appController.homeShows || []).length > 0
                     Layout.fillWidth: true
-                    Layout.preferredHeight: root.rowCardH + 12
+                    Layout.topMargin: -root.rowCardHoverPad
+                    Layout.leftMargin: -root.rowCardHoverPad
+                    Layout.rightMargin: -root.rowCardHoverPad
+                    Layout.preferredHeight: root.rowCardH + root.rowCardHoverPad * 2
+                    clip: true
 
                     ListView {
                         id: homeShowsList
                         anchors.fill: parent
+                        anchors.leftMargin: root.rowCardHoverPad
+                        anchors.rightMargin: root.rowCardHoverPad
                         orientation: ListView.Horizontal
                         spacing: root.colGap
                         cacheBuffer: 420
-                        clip: true
+                        clip: false
                         activeFocusOnTab: root.mode === "home" && count > 0
                         model: root.mode === "home" ? appController.homeShows : []
 
@@ -711,7 +800,7 @@ Item {
                             required property var modelData
 
                             width: root.rowCardW
-                            height: root.rowCardH
+                            height: root.rowCardH + root.rowCardHoverPad * 2
 
                             function activate() {
                                 homeShowsList.currentIndex = index;
@@ -719,7 +808,9 @@ Item {
                             }
 
                             PosterCard {
-                                anchors.fill: parent
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: root.rowCardW
+                                height: root.rowCardH
                                 cardWidth: root.rowCardW
                                 cardHeight: root.rowCardH
                                 theme: root.theme
@@ -727,7 +818,7 @@ Item {
                                 title: hsDel.modelData.showTitle || ""
                                 subtitle: (hsDel.modelData.seasonCount || 0) +
                                           ((hsDel.modelData.seasonCount || 0) === 1 ? " season" : " seasons")
-                                imageUrl: appController.thumbnailSource(hsDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 236)
+                                imageUrl: appController.thumbnailSource(hsDel.modelData.posterUrl || "", root.theme.radiusPoster, 178, 267)
                                 onClicked: hsDel.activate()
                             }
                         }
@@ -736,6 +827,8 @@ Item {
                     CarouselNavButtons {
                         id: hsNav
                         anchors.fill: parent
+                        anchors.leftMargin: root.rowCardHoverPad
+                        anchors.rightMargin: root.rowCardHoverPad
                         theme: root.theme
                         targetList: homeShowsList
                     }
@@ -758,54 +851,30 @@ Item {
         clip: false
         boundsBehavior: Flickable.StopAtBounds
         cacheBuffer: 420
-        activeFocusOnTab: shown && count > 0
+        activeFocusOnTab: moviesGrid.shown && moviesGrid.count > 0 && (root.moviesFiltered || root.featuredSlides.length === 0)
         keyNavigationEnabled: false
 
         readonly property int targetCardW: Math.round(178 * theme.uiScale)
         readonly property int cols: Math.max(2, Math.floor(width / (targetCardW + root.colGap)))
         cellWidth: width > 0 ? Math.floor(width / cols) : (targetCardW + root.colGap)
         readonly property real cardW: Math.max(104, cellWidth - root.colGap)
-        readonly property real cardH: Math.round(cardW * (236.0 / 178.0))
+        readonly property real cardH: Math.round(cardW * 1.5)
         cellHeight: cardH + root.colGap
 
         model: root.mode === "movies" ? appController.moviesModel : null
 
         onActiveFocusChanged: {
-            if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0;
-        }
-
-        Keys.onPressed: function(event) {
-            if (count <= 0) return;
-            if (currentIndex < 0) currentIndex = 0;
-            if (event.key === Qt.Key_Left) {
-                event.accepted = true;
-                if (currentIndex > 0) currentIndex -= 1;
-                positionViewAtIndex(currentIndex, GridView.Contain);
-            } else if (event.key === Qt.Key_Right) {
-                event.accepted = true;
-                if (currentIndex + 1 < count) currentIndex += 1;
-                positionViewAtIndex(currentIndex, GridView.Contain);
-            } else if (event.key === Qt.Key_Down) {
-                event.accepted = true;
-                if (currentIndex + cols < count) currentIndex += cols;
-                else currentIndex = count - 1;
-                positionViewAtIndex(currentIndex, GridView.Contain);
-            } else if (event.key === Qt.Key_Up) {
-                event.accepted = true;
-                if (currentIndex - cols >= 0) {
-                    currentIndex -= cols;
-                    positionViewAtIndex(currentIndex, GridView.Contain);
-                } else if (!root.moviesFiltered && root.moviesHeroItem && root.featuredSlides.length > 0) {
-                    positionViewAtBeginning();
-                    root.moviesHeroItem.focusCta();
-                } else {
-                    root.moveFocusToTopNav();
-                }
-            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                event.accepted = true;
-                var m = appController.moviesModel.get(currentIndex);
-                if (m && m.groupKey) root.openMovie(m.groupKey);
+            if (activeFocus && currentIndex < 0 && count > 0) {
+                currentIndex = 0;
             }
+        }
+        Keys.onPressed: function(event) {
+            root.handleGridKeyPress(
+                moviesGrid, root.moviesFiltered, root.moviesHeroItem, event,
+                function(idx) {
+                    var m = appController.moviesModel.get(idx);
+                    if (m && m.groupKey) root.openMovie(m.groupKey);
+                });
         }
 
         Behavior on opacity {
@@ -888,10 +957,12 @@ Item {
                 cardWidth: moviesGrid.cardW
                 cardHeight: moviesGrid.cardH
                 theme: root.theme
-                keyboardFocused: moviesGrid.activeFocus && moviesGrid.currentIndex === mgDel.index
+                keyboardFocused: moviesGrid.activeFocus &&
+                                 !(root.moviesHeroItem && root.moviesHeroItem.ctaActiveFocus) &&
+                                 moviesGrid.currentIndex === mgDel.index
                 title: mgDel.title
                 subtitle: mgDel.year
-                imageUrl: appController.thumbnailSource(mgDel.posterUrl, root.theme.radiusPoster, 178, 236)
+                imageUrl: appController.thumbnailSource(mgDel.posterUrl, root.theme.radiusPoster, 178, 267)
                 showProgress: mgDel.percent > 0
                 progressPercent: mgDel.percent
                 badgeText: mgDel.versionCount > 1 ? (mgDel.versionCount + " VERSIONS") : ""
@@ -917,54 +988,30 @@ Item {
         clip: false
         boundsBehavior: Flickable.StopAtBounds
         cacheBuffer: 420
-        activeFocusOnTab: shown && count > 0
+        activeFocusOnTab: showsGrid.shown && showsGrid.count > 0 && (root.showsFiltered || root.featuredSlides.length === 0)
         keyNavigationEnabled: false
 
         readonly property int targetCardW: Math.round(178 * theme.uiScale)
         readonly property int cols: Math.max(2, Math.floor(width / (targetCardW + root.colGap)))
         cellWidth: width > 0 ? Math.floor(width / cols) : (targetCardW + root.colGap)
         readonly property real cardW: Math.max(104, cellWidth - root.colGap)
-        readonly property real cardH: Math.round(cardW * (236.0 / 178.0))
+        readonly property real cardH: Math.round(cardW * 1.5)
         cellHeight: cardH + root.colGap
 
         model: root.mode === "shows" ? appController.tvShowsModel : null
 
         onActiveFocusChanged: {
-            if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0;
-        }
-
-        Keys.onPressed: function(event) {
-            if (count <= 0) return;
-            if (currentIndex < 0) currentIndex = 0;
-            if (event.key === Qt.Key_Left) {
-                event.accepted = true;
-                if (currentIndex > 0) currentIndex -= 1;
-                positionViewAtIndex(currentIndex, GridView.Contain);
-            } else if (event.key === Qt.Key_Right) {
-                event.accepted = true;
-                if (currentIndex + 1 < count) currentIndex += 1;
-                positionViewAtIndex(currentIndex, GridView.Contain);
-            } else if (event.key === Qt.Key_Down) {
-                event.accepted = true;
-                if (currentIndex + cols < count) currentIndex += cols;
-                else currentIndex = count - 1;
-                positionViewAtIndex(currentIndex, GridView.Contain);
-            } else if (event.key === Qt.Key_Up) {
-                event.accepted = true;
-                if (currentIndex - cols >= 0) {
-                    currentIndex -= cols;
-                    positionViewAtIndex(currentIndex, GridView.Contain);
-                } else if (!root.showsFiltered && root.showsHeroItem && root.featuredSlides.length > 0) {
-                    positionViewAtBeginning();
-                    root.showsHeroItem.focusCta();
-                } else {
-                    root.moveFocusToTopNav();
-                }
-            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                event.accepted = true;
-                var s = appController.tvShowsModel.get(currentIndex);
-                if (s && s.showTitle) root.openShow(s.showTitle, s.startYear || "");
+            if (activeFocus && currentIndex < 0 && count > 0) {
+                currentIndex = 0;
             }
+        }
+        Keys.onPressed: function(event) {
+            root.handleGridKeyPress(
+                showsGrid, root.showsFiltered, root.showsHeroItem, event,
+                function(idx) {
+                    var s = appController.tvShowsModel.get(idx);
+                    if (s && s.showTitle) root.openShow(s.showTitle, s.startYear || "");
+                });
         }
 
         Behavior on opacity {
@@ -1045,10 +1092,12 @@ Item {
                 cardWidth: showsGrid.cardW
                 cardHeight: showsGrid.cardH
                 theme: root.theme
-                keyboardFocused: showsGrid.activeFocus && showsGrid.currentIndex === sgDel.index
+                keyboardFocused: showsGrid.activeFocus &&
+                                 !(root.showsHeroItem && root.showsHeroItem.ctaActiveFocus) &&
+                                 showsGrid.currentIndex === sgDel.index
                 title: sgDel.showTitle
                 subtitle: sgDel.seasonCount + (sgDel.seasonCount === 1 ? " season" : " seasons")
-                imageUrl: appController.thumbnailSource(sgDel.posterUrl, root.theme.radiusPoster, 178, 236)
+                imageUrl: appController.thumbnailSource(sgDel.posterUrl, root.theme.radiusPoster, 178, 267)
                 onClicked: {
                     showsGrid.currentIndex = sgDel.index;
                     root.openShow(sgDel.showTitle, sgDel.startYear);

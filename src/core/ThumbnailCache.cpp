@@ -24,7 +24,7 @@ QString extensionFromUrlPath(const QString &path) {
     return {};
 }
 
-} // namespace
+}
 
 ThumbnailCache::ThumbnailCache(QString cacheDir, QNetworkAccessManager *nam, QObject *parent)
     : QObject(parent)
@@ -208,10 +208,10 @@ void ThumbnailCache::processNext() {
 bool ThumbnailCache::looksLikeImage(const QByteArray &contentType, const QByteArray &data) {
     if (data.size() < 12) return false;
     if (contentType.startsWith("image/")) return true;
-    if (data.startsWith("\xFF\xD8\xFF")) return true;                     // JPEG
-    if (data.startsWith("\x89PNG\r\n\x1a\n")) return true;                // PNG
-    if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") return true; // WEBP
-    if (data.startsWith("GIF8")) return true;                             // GIF
+    if (data.startsWith("\xFF\xD8\xFF")) return true;
+    if (data.startsWith("\x89PNG\r\n\x1a\n")) return true;
+    if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") return true;
+    if (data.startsWith("GIF8")) return true;
     return false;
 }
 
@@ -229,4 +229,4 @@ QString ThumbnailCache::detectExtension(const QUrl &url,
     return QStringLiteral("jpg");
 }
 
-} // namespace relay::core
+}

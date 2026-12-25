@@ -12,7 +12,6 @@
 
 namespace relay::core {
 
-/// Sequential disk-backed thumbnail/poster cache storing hashed images under ~/.local/share/relay-qt/thumbnails/.
 class ThumbnailCache final : public QObject {
     Q_OBJECT
 
@@ -27,7 +26,6 @@ public:
 
     QString cacheDirectory() const { return cacheDir_; }
 
-    /// Thread-safe synchronous check for a cached local image file. Returns empty string on miss.
     QString cachedFilePath(const QUrl &url) const;
 
     quint64 nextRequestId() { return ++nextId_; }
@@ -63,4 +61,4 @@ private:
     QPointer<QNetworkReply> currentReply_;
 };
 
-} // namespace relay::core
+}

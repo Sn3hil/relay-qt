@@ -34,7 +34,6 @@ struct MpvResolvedConfig {
     QSet<QString> inputBindings;
 };
 
-/// Resolves and sanitizes mpv options from built-in presets, ~/.config/mpv/ (including input.conf & scripts), or a custom file.
 class MpvConfigResolver {
 public:
     static QString defaultSystemMpvDir();
@@ -47,4 +46,4 @@ public:
     static bool isProtectedEmbeddedDirective(const QString &key);
 };
 
-} // namespace relay::core
+}
