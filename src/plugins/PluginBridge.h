@@ -18,6 +18,8 @@
 
 namespace relay::plugins {
 
+class SyncplayClient;
+
 class PluginSettingsProxy final : public QObject {
     Q_OBJECT
 
@@ -47,8 +49,10 @@ class PluginPlayerProxy final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool hasMedia READ hasMedia NOTIFY stateChanged)
     Q_PROPERTY(bool paused READ isPaused NOTIFY pausedChanged)
+    Q_PROPERTY(bool buffering READ isBuffering NOTIFY bufferingChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(QString title READ title NOTIFY mediaLoaded)
     Q_PROPERTY(QString showTitle READ showTitle NOTIFY mediaLoaded)
     Q_PROPERTY(int seasonNumber READ seasonNumber NOTIFY mediaLoaded)
@@ -69,8 +73,10 @@ public:
 
     bool hasMedia() const;
     bool isPaused() const;
+    bool isBuffering() const;
     double position() const;
     double duration() const;
+    double speed() const;
     QString title() const;
     QString showTitle() const;
     int seasonNumber() const;
@@ -87,6 +93,7 @@ public:
     Q_INVOKABLE void togglePause();
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void seekRelative(double deltaSeconds);
+    Q_INVOKABLE void setSpeed(double speed);
     Q_INVOKABLE QVariantMap captureScreenshot(const QString &relativePath,
                                               bool includeSubtitles = true);
 
@@ -95,7 +102,11 @@ signals:
     void mediaLoaded();
     void positionChanged(double pos);
     void pausedChanged(bool paused);
+    void bufferingChanged(bool buffering);
     void durationChanged(double duration);
+    void speedChanged(double speed);
+    void seekStarted();
+    void playbackRestarted();
     void ended();
 
 private:
@@ -198,6 +209,7 @@ class PluginBridge final : public QObject {
     Q_PROPERTY(QObject *ui READ ui CONSTANT)
     Q_PROPERTY(QObject *http READ http CONSTANT)
     Q_PROPERTY(QObject *actions READ actions CONSTANT)
+    Q_PROPERTY(QObject *syncplay READ syncplay CONSTANT)
 
 public:
     PluginBridge(const PluginManifest &manifest,
@@ -220,6 +232,7 @@ public:
     PluginUiProxy *ui() { return &ui_; }
     PluginHttpProxy *http() { return &http_; }
     PluginActionsProxy *actions() { return &actions_; }
+    QObject *syncplay() const;
 
 private:
     PluginManifest manifest_;
@@ -230,6 +243,7 @@ private:
     PluginUiProxy ui_;
     PluginHttpProxy http_;
     PluginActionsProxy actions_;
+    SyncplayClient *syncplay_ = nullptr;
 };
 
 }

@@ -34,6 +34,8 @@ signals:
     void durationChanged(double seconds);
     void pausedChanged(bool paused);
     void bufferingChanged(bool buffering);
+    void seekStarted();
+    void playbackRestarted();
     void mediaEnded();
     void backendError(const QString &message);
 };

@@ -1,4 +1,5 @@
 #include "plugins/PluginManager.h"
+#include "plugins/SyncplayClient.h"
 #include "core/Log.h"
 
 #include <QCoreApplication>
@@ -181,6 +182,13 @@ void PluginManager::rebuildPluginState() {
         }
 
         if (!enabled || m.type == QLatin1String("theme")) {
+            if (!enabled && m.id == QLatin1String("relay.builtin.syncplay")) {
+                if (auto *bridge = bridges_.value(m.id, nullptr)) {
+                    if (auto *sp = qobject_cast<SyncplayClient *>(bridge->syncplay())) {
+                        sp->disconnectFromServer();
+                    }
+                }
+            }
             continue;
         }
 

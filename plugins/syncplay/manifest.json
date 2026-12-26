@@ -1,7 +1,7 @@
 {
   "id": "relay.builtin.syncplay",
   "name": "Syncplay",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": "1.0",
   "type": "extension",
   "author": "Relay Built-in",
@@ -18,7 +18,7 @@
       "key": "host",
       "type": "string",
       "label": "Syncplay Server Host",
-      "placeholder": "syncplay.pl",
+      "placeholder": "syncplay.pl or host:port",
       "default": "syncplay.pl"
     },
     {
@@ -30,10 +30,23 @@
       "default": 8999
     },
     {
-      "key": "useTls",
+      "key": "tlsMode",
+      "type": "select",
+      "label": "TLS Encryption",
+      "description": "Auto uses StartTLS if supported and falls back to plain TCP if not.",
+      "options": [
+        { "label": "Auto (Opportunistic StartTLS)", "value": "auto" },
+        { "label": "Required (StartTLS)", "value": "required" },
+        { "label": "Off (Plain TCP)", "value": "off" }
+      ],
+      "default": "auto"
+    },
+    {
+      "key": "allowSelfSignedTls",
       "type": "bool",
-      "label": "Use TLS Encryption",
-      "default": true
+      "label": "Allow Self-Signed TLS Certificates",
+      "description": "Enable for homelab or Tailscale certificates not trusted by system CAs.",
+      "default": false
     },
     {
       "key": "room",
@@ -61,6 +74,24 @@
       "type": "bool",
       "label": "Auto-connect when starting playback",
       "default": false
+    },
+    {
+      "key": "fontSize",
+      "type": "int",
+      "label": "Sidebar Font Size (px)",
+      "min": 10,
+      "max": 18,
+      "step": 1,
+      "default": 12
+    },
+    {
+      "key": "sidebarWidth",
+      "type": "int",
+      "label": "Sidebar Interface Width (px)",
+      "min": 260,
+      "max": 560,
+      "step": 10,
+      "default": 340
     },
     {
       "key": "hotkey",
