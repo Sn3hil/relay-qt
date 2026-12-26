@@ -78,6 +78,28 @@ Item {
         if (activeSidebarId === "") forceActiveFocus();
     }
 
+    function tryOpenOverlayQuickChat() {
+        for (var i = 0; i < osdOverlayRepeater.count; ++i) {
+            var ld = osdOverlayRepeater.itemAt(i);
+            if (ld && ld.item && typeof ld.item.openQuickChat === "function") {
+                if (ld.item.openQuickChat()) return true;
+            }
+        }
+        return false;
+    }
+
+    function tryCloseOverlayQuickChat() {
+        for (var i = 0; i < osdOverlayRepeater.count; ++i) {
+            var ld = osdOverlayRepeater.itemAt(i);
+            if (ld && ld.item && ld.item.quickChatOpen === true &&
+                typeof ld.item.closeQuickChat === "function") {
+                ld.item.closeQuickChat();
+                return true;
+            }
+        }
+        return false;
+    }
+
     Timer {
         id: osdHideTimer
         interval: 3000
@@ -177,8 +199,12 @@ Item {
                 cursorShape: root.osdVisible ? Qt.ArrowCursor : Qt.BlankCursor
                 onPositionChanged: root.wakeOsd()
                 onClicked: {
+                    var closedQuickChat = root.tryCloseOverlayQuickChat();
                     root.forceActiveFocus();
                     root.wakeOsd();
+                    if (closedQuickChat) {
+                        return;
+                    }
                     if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
                         osdLoader.item.activePopup = "";
                         return;
@@ -246,8 +272,10 @@ Item {
             }
 
             Repeater {
+                id: osdOverlayRepeater
                 model: root.pluginManager ? root.pluginManager.activeOsdOverlays : []
                 delegate: Loader {
+                    id: overlayLoader
                     required property var modelData
                     anchors.fill: parent
                     active: root.visible
@@ -260,6 +288,13 @@ Item {
                     onLoaded: {
                         if (item && item.hasOwnProperty("theme")) {
                             item.theme = Qt.binding(function() { return root.theme; });
+                        }
+                    }
+                    Connections {
+                        target: overlayLoader.item
+                        ignoreUnknownSignals: true
+                        function onReleaseFocusRequested() {
+                            if (root.active) root.forceActiveFocus();
                         }
                     }
                 }
@@ -359,6 +394,15 @@ Item {
             return;
         }
 
+        var nonMods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
+        if (nonMods === 0 && !event.isAutoRepeat &&
+            (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            if (root.tryOpenOverlayQuickChat()) {
+                event.accepted = true;
+                return;
+            }
+        }
+
         root.wakeOsd();
         if (root.pluginManager && root.pluginManager.dispatchKeyEvent(event.key, event.modifiers)) {
             event.accepted = true;
@@ -427,7 +471,9 @@ Item {
     Keys.onReleased: function(event) {
         if (event.key === Qt.Key_Escape && !event.isAutoRepeat) {
             event.accepted = true;
-            if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
+            if (root.tryCloseOverlayQuickChat()) {
+                root.forceActiveFocus();
+            } else if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
                 osdLoader.item.activePopup = "";
             } else if (root.activeSidebarId.length > 0) {
                 root.activeSidebarId = "";

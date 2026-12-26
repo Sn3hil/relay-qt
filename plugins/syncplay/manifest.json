@@ -11,7 +11,8 @@
     "player.read",
     "player.control",
     "network",
-    "ui.playerSidebar"
+    "ui.playerSidebar",
+    "ui.osd"
   ],
   "settingsSchema": [
     {
@@ -76,6 +77,13 @@
       "default": false
     },
     {
+      "key": "chatOverlayEnabled",
+      "type": "bool",
+      "label": "Show In-Player Chat Overlay",
+      "description": "Show recent room messages over the video and press Enter to reply.",
+      "default": true
+    },
+    {
       "key": "fontSize",
       "type": "int",
       "label": "Sidebar Font Size (px)",
@@ -113,6 +121,10 @@
       "title": "Syncplay",
       "qml": "ui/Sidebar.qml",
       "width": 340
+    },
+    "osdOverlay": {
+      "qml": "ui/ChatOverlay.qml",
+      "slot": "topLeft"
     }
   }
 }

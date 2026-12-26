@@ -14,9 +14,13 @@
 
 #include <QDir>
 #include <QFontDatabase>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNetworkDiskCache>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QWheelEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -349,6 +353,24 @@ private slots:
         QVERIFY(pvObj != nullptr);
         delete pvObj;
         delete themeObj;
+
+        QVERIFY(!pluginManager.activeOsdOverlays().isEmpty());
+        const QString syncplayOverlayQml =
+            pluginManager.activeOsdOverlays().first().toMap().value(QStringLiteral("qmlUrl")).toString();
+        QQmlComponent ovComp(&engine, QUrl(syncplayOverlayQml));
+        QVERIFY2(ovComp.isReady(), qPrintable(ovComp.errorString()));
+        auto *ovItem = qobject_cast<QQuickItem *>(ovComp.createWithInitialProperties({
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 720},
+            {QStringLiteral("pluginApi"),
+             QVariant::fromValue(pluginManager.bridgeForPlugin(QStringLiteral("relay.builtin.syncplay")))},
+        }));
+        QVERIFY(ovItem != nullptr);
+        QVariant openedWhenDisconnected;
+        QVERIFY(QMetaObject::invokeMethod(ovItem, "openQuickChat", Q_RETURN_ARG(QVariant, openedWhenDisconnected)));
+        QCOMPARE(openedWhenDisconnected.toBool(), false);
+        QCOMPARE(ovItem->property("quickChatOpen").toBool(), false);
+        delete ovItem;
 
         QVERIFY(!pluginManager.activeSidebars().isEmpty());
         const QString syncplayQml =
@@ -719,6 +741,304 @@ Window {
                  QStringLiteral("/tmp/My Subs/ep 1.srt"));
 
         delete browseWin;
+        delete themeObj;
+        QCOMPARE(qmlWarnings.size(), 0);
+    }
+
+    void verifiesSyncplayOverlayQuickChatKeyboardFlow() {
+        Q_INIT_RESOURCE(relay_qml);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+        QTcpServer mockServer;
+        QVERIFY(mockServer.listen(QHostAddress::LocalHost, 0));
+        QTcpSocket *serverSock = nullptr;
+        QByteArray serverBuf;
+        QString lastChatReceived;
+        auto sendServerJson = [&](const QJsonObject &obj) {
+            if (!serverSock) return;
+            QByteArray line = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+            line.append("\r\n");
+            serverSock->write(line);
+            serverSock->flush();
+        };
+        connect(&mockServer, &QTcpServer::newConnection, this, [&]() {
+            serverSock = mockServer.nextPendingConnection();
+            connect(serverSock, &QTcpSocket::readyRead, this, [&]() {
+                serverBuf.append(serverSock->readAll());
+                int nl = -1;
+                while ((nl = serverBuf.indexOf('\n')) >= 0) {
+                    const QByteArray raw = serverBuf.left(nl).trimmed();
+                    serverBuf.remove(0, nl + 1);
+                    const QJsonObject obj = QJsonDocument::fromJson(raw).object();
+                    if (obj.contains(QStringLiteral("Hello"))) {
+                        const QJsonObject h = obj.value(QStringLiteral("Hello")).toObject();
+                        sendServerJson(QJsonObject{{QStringLiteral("Hello"), QJsonObject{
+                            {QStringLiteral("username"), h.value(QStringLiteral("username")).toString()},
+                            {QStringLiteral("room"), h.value(QStringLiteral("room")).toObject()},
+                            {QStringLiteral("version"), QStringLiteral("1.7.0")},
+                        }}});
+                    } else if (obj.contains(QStringLiteral("Chat"))) {
+                        lastChatReceived = obj.value(QStringLiteral("Chat")).toString();
+                    }
+                }
+            });
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Config config(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<RecordingSecretStore>();
+        AuthManager auth(&config, store);
+        RelayClient client(&config, &auth);
+        MpvController mpvController(&config);
+        PlaybackCoordinator playback(&client, &mpvController);
+        ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
+        AppController appController(&config, &auth, &client, &playback, &thumbCache);
+        ThemeManager themeManager(&config);
+        PluginManager pluginManager(
+            &config, store, &playback, &mpvController, &appController, &themeManager);
+
+        qmlRegisterType<MpvItem>("Relay.Player", 1, 0, "MpvItem");
+        qmlRegisterType<SyncplayClient>("Relay.Plugins", 1, 0, "SyncplayClient");
+
+        QQmlEngine engine;
+        QList<QQmlError> qmlWarnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&qmlWarnings](const QList<QQmlError> &warnings) {
+                    qmlWarnings.append(warnings);
+                });
+
+        QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
+        QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
+        QObject *themeObj = themeComp.create();
+        QVERIFY(themeObj != nullptr);
+
+        QQuickWindow win;
+        win.resize(1280, 720);
+        win.show();
+        win.requestActivate();
+
+        QQmlComponent pvComp(&engine, QUrl(QStringLiteral("qrc:/relay/player/PlayerView.qml")));
+        QVERIFY2(pvComp.isReady(), qPrintable(pvComp.errorString()));
+        auto *pvItem = qobject_cast<QQuickItem *>(pvComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("mpvController"), QVariant::fromValue(&mpvController)},
+            {QStringLiteral("playbackCoordinator"), QVariant::fromValue(&playback)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},
+            {QStringLiteral("rootWindow"), QVariant::fromValue(&win)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 720},
+        }));
+        QVERIFY(pvItem != nullptr);
+        pvItem->setParentItem(win.contentItem());
+        QCoreApplication::processEvents();
+
+        auto findByName = [](QQuickItem *rootItem, const QString &name) -> QQuickItem * {
+            QList<QQuickItem *> stack{rootItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->objectName() == name) return cur;
+                const auto kids = cur->childItems();
+                for (QQuickItem *k : kids) stack.append(k);
+            }
+            return nullptr;
+        };
+
+        // Disconnected: Enter must not open quick chat.
+        pvItem->forceActiveFocus();
+        pvItem->setProperty("osdVisible", false);
+        QKeyEvent enterDiscPress(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterDiscPress);
+        QCoreApplication::processEvents();
+        QQuickItem *chatInput = findByName(pvItem, QStringLiteral("syncplayQuickChatInput"));
+        QVERIFY(chatInput != nullptr);
+        QCOMPARE(chatInput->isEnabled(), false);
+
+        auto *bridge = qobject_cast<PluginBridge *>(
+            pluginManager.bridgeForPlugin(QStringLiteral("relay.builtin.syncplay")));
+        QVERIFY(bridge != nullptr);
+        auto *sp = qobject_cast<SyncplayClient *>(bridge->syncplay());
+        QVERIFY(sp != nullptr);
+        sp->connectToServer(QStringLiteral("127.0.0.1"),
+                            mockServer.serverPort(),
+                            QStringLiteral("off"),
+                            false,
+                            QStringLiteral("alice"),
+                            QStringLiteral("movie-room"));
+        QTRY_VERIFY(sp->isConnected());
+
+        // Incoming chat shows in live overlay toast list even while OSD is hidden.
+        pvItem->setProperty("osdVisible", false);
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("hello fullscreen!")},
+        }}});
+        QQuickItem *toastList = findByName(pvItem, QStringLiteral("syncplayOverlayToasts"));
+        QVERIFY(toastList != nullptr);
+        QTRY_VERIFY(toastList->property("count").toInt() >= 2);
+        QCOMPARE(toastList->isVisible(), true);
+
+        // Verify defaults: enabled, max 3 messages, 5s auto-fade.
+        QCOMPARE(toastList->property("count").toInt(), 2);
+        QCOMPARE(bridge->settings()->get(QStringLiteral("chatOverlayEnabled")).toBool(), true);
+        QQuickItem *overlayItem = toastList->parentItem()->parentItem();
+        QVERIFY(overlayItem != nullptr);
+        QCOMPARE(overlayItem->property("maxVisibleMessages").toInt(), 3);
+        QCOMPARE(overlayItem->property("messageLifetimeMs").toInt(), 5000);
+
+        // Sending 2 more messages caps the visible overlay list at 3.
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("msg 2")},
+        }}});
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("msg 3")},
+        }}});
+        QTRY_COMPARE(toastList->property("count").toInt(), 3);
+
+        // Disabling the overlay hides it, clears pending pills, and blocks Enter quick-chat.
+        bridge->settings()->set(QStringLiteral("chatOverlayEnabled"), false);
+        QCoreApplication::processEvents();
+        QCOMPARE(toastList->property("count").toInt(), 0);
+        QCOMPARE(overlayItem->property("overlayEnabled").toBool(), false);
+        QKeyEvent enterWhileOff(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterWhileOff);
+        QCoreApplication::processEvents();
+        QCOMPARE(chatInput->isEnabled(), false);
+
+        // Re-enable for the rest of the keyboard flow.
+        bridge->settings()->set(QStringLiteral("chatOverlayEnabled"), true);
+        pvItem->setProperty("osdVisible", false);
+        QCoreApplication::processEvents();
+        QCOMPARE(overlayItem->property("overlayEnabled").toBool(), true);
+
+        // Press Enter: opens quick chat composer WITHOUT waking the OSD.
+        pvItem->forceActiveFocus();
+        QKeyEvent enterOpen(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterOpen);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(chatInput->hasActiveFocus());
+        QCOMPARE(pvItem->property("osdVisible").toBool(), false);
+        QCOMPARE(toastList->isVisible(), false);
+        QQuickItem *historyCol = findByName(pvItem, QStringLiteral("syncplayOverlayHistory"));
+        QVERIFY(historyCol != nullptr);
+        QCOMPARE(historyCol->isVisible(), true);
+
+        // Press Escape: closes composer without emitting exitRequested.
+        QSignalSpy exitSpy(pvItem, SIGNAL(exitRequested()));
+        QKeyEvent escPress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escPress);
+        QKeyEvent escRelease(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escRelease);
+        QCoreApplication::processEvents();
+        QCOMPARE(chatInput->isEnabled(), false);
+        QCOMPARE(exitSpy.count(), 0);
+
+        // Press Enter again, type message, press Enter to send and close.
+        QKeyEvent enterOpen2(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterOpen2);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(chatInput->hasActiveFocus());
+        chatInput->setProperty("text", QStringLiteral("starting playback"));
+        QKeyEvent enterSend(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterSend);
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(lastChatReceived, QStringLiteral("starting playback"));
+        QCOMPARE(chatInput->isEnabled(), false);
+        QCOMPARE(pvItem->property("osdVisible").toBool(), false);
+
+        sp->disconnectFromServer();
+        delete pvItem;
+        delete themeObj;
+        QCOMPARE(qmlWarnings.size(), 0);
+    }
+
+    void opensBrowseGridAtTopWhenLibraryLoadsAfterLaunch() {
+        Q_INIT_RESOURCE(relay_qml);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Config config(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<RecordingSecretStore>();
+        AuthManager auth(&config, store);
+        RelayClient client(&config, &auth);
+        MpvController mpvController(&config);
+        PlaybackCoordinator playback(&client, &mpvController);
+        ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
+        AppController appController(&config, &auth, &client, &playback, &thumbCache);
+
+        QQmlEngine engine;
+        QList<QQmlError> qmlWarnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&qmlWarnings](const QList<QQmlError> &warnings) {
+                    qmlWarnings.append(warnings);
+                });
+
+        QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
+        QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
+        QObject *themeObj = themeComp.create();
+        QVERIFY(themeObj != nullptr);
+
+        QQuickWindow win;
+        win.resize(1280, 832);
+        win.show();
+        win.requestActivate();
+
+        QQmlComponent bvComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/BrowseView.qml")));
+        QVERIFY2(bvComp.isReady(), qPrintable(bvComp.errorString()));
+        auto *bvItem = qobject_cast<QQuickItem *>(bvComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+            {QStringLiteral("mode"), QStringLiteral("movies")},
+        }));
+        QVERIFY(bvItem != nullptr);
+        bvItem->setParentItem(win.contentItem());
+        QCoreApplication::processEvents();
+
+        // Populate movies AFTER BrowseView launched empty (mirrors real startup).
+        QList<MovieItem> movies;
+        for (int i = 0; i < 12; ++i) {
+            MovieItem m;
+            m.accountId = 1;
+            m.torrentId = 10 + i;
+            m.fileId = 0;
+            m.tmdbId = 100 + i;
+            m.title = QStringLiteral("Movie %1").arg(i);
+            m.year = QStringLiteral("202%1").arg(i);
+            movies.append(m);
+        }
+        emit client.moviesFetched(movies, false);
+
+        QQuickItem *moviesGrid = nullptr;
+        QList<QQuickItem *> stack{bvItem};
+        while (!stack.isEmpty()) {
+            QQuickItem *cur = stack.takeLast();
+            if (cur->property("cols").isValid() && cur->property("originY").isValid() && cur->isVisible()) {
+                moviesGrid = cur;
+                break;
+            }
+            const auto kids = cur->childItems();
+            for (QQuickItem *k : kids) stack.append(k);
+        }
+        QVERIFY(moviesGrid != nullptr);
+
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            return moviesGrid->property("originY").toReal() < -350.0;
+        })(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            const qreal contentY = moviesGrid->property("contentY").toReal();
+            const qreal originY = moviesGrid->property("originY").toReal();
+            return qAbs(contentY - originY) < 1.0;
+        })(), 2000);
+
+        delete bvItem;
         delete themeObj;
         QCOMPARE(qmlWarnings.size(), 0);
     }

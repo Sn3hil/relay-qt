@@ -471,7 +471,6 @@ void SyncplayClient::sendFileInfo() {
     const QString title = proxy->title();
     if (title.isEmpty()) return;
     QJsonObject setObj{
-        {QStringLiteral("room"), QJsonObject{{QStringLiteral("name"), room_}}},
         {QStringLiteral("file"), QJsonObject{
             {QStringLiteral("name"), title},
             {QStringLiteral("duration"), proxy->duration()},
@@ -754,16 +753,18 @@ void SyncplayClient::handleListMessage(const QJsonObject &listObj) {
 
 void SyncplayClient::appendChat(const QString &sender, const QString &message, bool isSystem) {
     if (message.isEmpty()) return;
+    const QString timestamp = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"));
     chatMessages_.append(QVariantMap{
         {QStringLiteral("sender"), sender},
         {QStringLiteral("message"), message},
-        {QStringLiteral("timestamp"), QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"))},
+        {QStringLiteral("timestamp"), timestamp},
         {QStringLiteral("isSystem"), isSystem},
     });
     if (chatMessages_.size() > 150) {
         chatMessages_.removeFirst();
     }
     emit chatMessagesChanged();
+    emit chatMessageAdded(sender, message, timestamp, isSystem);
 }
 
 void SyncplayClient::setStatus(bool connected, bool connecting, const QString &text, bool isError) {

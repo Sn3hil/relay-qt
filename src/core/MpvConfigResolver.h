@@ -3,6 +3,7 @@
 #include "core/Config.h"
 
 #include <QList>
+#include <QPair>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -31,6 +32,7 @@ struct MpvResolvedConfig {
     QStringList warnings;
     QStringList loadedFiles;
     QStringList scriptPaths;
+    QList<QPair<QString, QString>> scriptOpts;
     QSet<QString> inputBindings;
 };
 

@@ -84,6 +84,10 @@ signals:
     void readyChanged();
     void participantsChanged();
     void chatMessagesChanged();
+    void chatMessageAdded(const QString &sender,
+                          const QString &message,
+                          const QString &timestamp,
+                          bool isSystem);
     void syncError(const QString &message);
 
 private:
