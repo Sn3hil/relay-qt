@@ -167,6 +167,33 @@ private slots:
         QCoreApplication::processEvents();
         delete osdItem;
 
+        const QVariantList sidebars = pluginManager.activeSidebars();
+        QVERIFY(!sidebars.isEmpty());
+        const QVariantMap spMeta = sidebars.first().toMap();
+        QObject *spBridge = pluginManager.bridgeForPlugin(spMeta.value(QStringLiteral("pluginId")).toString());
+        QVERIFY(spBridge != nullptr);
+        QQmlComponent sidebarComp(&engine, QUrl(spMeta.value(QStringLiteral("qmlUrl")).toString()));
+        QVERIFY2(sidebarComp.isReady(), qPrintable(sidebarComp.errorString()));
+        auto *sidebarItem = qobject_cast<QQuickItem *>(sidebarComp.createWithInitialProperties({
+            {QStringLiteral("width"), 340},
+            {QStringLiteral("height"), 600},
+            {QStringLiteral("pluginApi"), QVariant::fromValue(spBridge)},
+        }));
+        QVERIFY(sidebarItem != nullptr);
+        QCOMPARE(sidebarItem->property("requestedWidth").toInt(), 340);
+        QMetaObject::invokeMethod(sidebarItem, "loadSettingsFields");
+        sidebarItem->setProperty("settingsOpen", true);
+        QCoreApplication::processEvents();
+        auto *bridgeObj = qobject_cast<PluginBridge *>(spBridge);
+        QVERIFY(bridgeObj != nullptr);
+        bridgeObj->settings()->set(QStringLiteral("sidebarWidth"), 420);
+        bridgeObj->settings()->set(QStringLiteral("fontSize"), 15);
+        QCoreApplication::processEvents();
+        QCOMPARE(sidebarItem->property("requestedWidth").toInt(), 420);
+        QCOMPARE(sidebarItem->property("fontSizePx").toInt(), 15);
+        delete sidebarItem;
+        QCOMPARE(qmlWarnings.size(), 0);
+
         QQmlComponent iconComp(&engine, QUrl(QStringLiteral("qrc:/relay/components/MaterialIcon.qml")));
         QVERIFY2(iconComp.isReady(), qPrintable(iconComp.errorString()));
         QObject *iconObj = iconComp.createWithInitialProperties({

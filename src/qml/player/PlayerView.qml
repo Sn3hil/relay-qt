@@ -269,11 +269,32 @@ Item {
         Item {
             id: sidebarContainer
             readonly property bool shown: root.activeSidebarId.length > 0
+            readonly property var activeSidebarLoader: {
+                if (root.activeSidebarId.length === 0) return null;
+                for (var i = 0; i < sidebarRepeater.count; ++i) {
+                    var ld = sidebarRepeater.itemAt(i);
+                    if (ld && ld.modelData && ld.modelData.pluginId === root.activeSidebarId) {
+                        return ld;
+                    }
+                }
+                return null;
+            }
+            readonly property var activeSidebarItem: activeSidebarLoader ? activeSidebarLoader.item : null
+            readonly property bool liveResizing: Boolean(activeSidebarItem && activeSidebarItem.resizingWidth === true)
+            readonly property int maxAllowedWidth: Math.max(240, Math.min(640, Math.round(root.width * 0.55)))
             readonly property int targetWidth: {
                 if (!root.pluginManager || root.activeSidebarId.length === 0) return 0;
+                if (activeSidebarItem && activeSidebarItem.requestedWidth !== undefined) {
+                    var rw = Number(activeSidebarItem.requestedWidth);
+                    if (!isNaN(rw) && rw > 0) {
+                        return Math.max(240, Math.min(maxAllowedWidth, Math.round(rw)));
+                    }
+                }
                 var list = root.pluginManager.activeSidebars;
                 for (var i = 0; i < list.length; ++i) {
-                    if (list[i].pluginId === root.activeSidebarId) return list[i].width || 340;
+                    if (list[i].pluginId === root.activeSidebarId) {
+                        return Math.max(240, Math.min(maxAllowedWidth, list[i].width || 340));
+                    }
                 }
                 return 340;
             }
@@ -284,6 +305,7 @@ Item {
             clip: true
 
             Behavior on Layout.preferredWidth {
+                enabled: !sidebarContainer.liveResizing
                 NumberAnimation {
                     duration: theme.animSlide
                     easing.type: Easing.BezierSpline
@@ -308,6 +330,7 @@ Item {
             }
 
             Repeater {
+                id: sidebarRepeater
                 model: root.pluginManager ? root.pluginManager.activeSidebars : []
                 delegate: Loader {
                     required property var modelData

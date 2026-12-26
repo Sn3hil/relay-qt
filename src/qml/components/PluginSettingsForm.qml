@@ -152,6 +152,7 @@ ColumnLayout {
 
                         TextInput {
                             id: txtInput
+                            property bool dirtyText: false
                             anchors.fill: parent
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
@@ -161,9 +162,43 @@ ColumnLayout {
                             font.pixelSize: 13
                             echoMode: (fieldType === "secret" && !fieldItem.showSecret)
                                       ? TextInput.Password : TextInput.Normal
-                            text: fieldItem.currentValue !== undefined && fieldItem.currentValue !== null
-                                  ? String(fieldItem.currentValue) : ""
-                            onEditingFinished: if (pluginApi) pluginApi.settings.set(fieldKey, text)
+
+                            function syncFromModel() {
+                                var next = (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
+                                           ? String(fieldItem.currentValue) : "";
+                                if (text !== next) text = next;
+                            }
+                            function commitText() {
+                                txtDebounce.stop();
+                                if (!dirtyText) return;
+                                dirtyText = false;
+                                if (pluginApi) pluginApi.settings.set(fieldKey, text);
+                            }
+
+                            Timer {
+                                id: txtDebounce
+                                interval: 350
+                                repeat: false
+                                onTriggered: txtInput.commitText()
+                            }
+
+                            Connections {
+                                target: fieldItem
+                                function onCurrentValueChanged() {
+                                    if (!txtInput.activeFocus && !txtInput.dirtyText) {
+                                        txtInput.syncFromModel();
+                                    }
+                                }
+                            }
+
+                            Component.onCompleted: syncFromModel()
+                            Component.onDestruction: commitText()
+                            onTextEdited: {
+                                dirtyText = true;
+                                if (fieldType !== "secret") txtDebounce.restart();
+                            }
+                            onEditingFinished: commitText()
+                            onActiveFocusChanged: if (!activeFocus) commitText()
 
                             Text {
                                 anchors.fill: parent
@@ -231,29 +266,66 @@ ColumnLayout {
                         border.width: 1
                         TextInput {
                             id: numInput
+                            property bool dirtyNum: false
                             anchors.fill: parent
                             anchors.margins: 8
                             horizontalAlignment: TextInput.AlignHCenter
                             verticalAlignment: TextInput.AlignVCenter
                             color: theme.textPrimary
                             font.pixelSize: 13
-                            text: (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
-                                  ? String(fieldItem.currentValue) : "0"
-                            onEditingFinished: {
+
+                            function syncFromModel() {
+                                var next = (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
+                                           ? String(fieldItem.currentValue) : "0";
+                                if (text !== next) text = next;
+                            }
+                            function commitNum(finalizeDisplay) {
+                                numDebounce.stop();
                                 if (!pluginApi) return;
-                                var parsed = Number(text);
-                                var fallback = (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
-                                               ? String(fieldItem.currentValue) : "0";
+                                var trimmed = text.trim();
+                                var parsed = trimmed.length > 0 ? Number(trimmed) : NaN;
                                 if (isNaN(parsed)) {
-                                    text = fallback;
+                                    if (finalizeDisplay) {
+                                        dirtyNum = false;
+                                        syncFromModel();
+                                    }
                                     return;
                                 }
                                 if (modelData.min !== undefined) parsed = Math.max(Number(modelData.min), parsed);
                                 if (modelData.max !== undefined) parsed = Math.min(Number(modelData.max), parsed);
                                 if (fieldType === "int") parsed = Math.round(parsed);
+                                if (!finalizeDisplay && trimmed !== String(parsed)) {
+                                    return;
+                                }
+                                dirtyNum = false;
                                 pluginApi.settings.set(fieldKey, parsed);
-                                text = String(parsed);
+                                if (finalizeDisplay) text = String(parsed);
                             }
+
+                            Timer {
+                                id: numDebounce
+                                interval: 350
+                                repeat: false
+                                onTriggered: if (numInput.dirtyNum) numInput.commitNum(false)
+                            }
+
+                            Connections {
+                                target: fieldItem
+                                function onCurrentValueChanged() {
+                                    if (!numInput.activeFocus && !numInput.dirtyNum) {
+                                        numInput.syncFromModel();
+                                    }
+                                }
+                            }
+
+                            Component.onCompleted: syncFromModel()
+                            Component.onDestruction: if (dirtyNum) commitNum(true)
+                            onTextEdited: {
+                                dirtyNum = true;
+                                numDebounce.restart();
+                            }
+                            onEditingFinished: commitNum(true)
+                            onActiveFocusChanged: if (!activeFocus && dirtyNum) commitNum(true)
                         }
                     }
 

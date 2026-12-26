@@ -814,6 +814,12 @@ void MpvController::drainEvents() {
         case MPV_EVENT_FILE_LOADED:
             emit mediaLoaded();
             break;
+        case MPV_EVENT_SEEK:
+            emit seekStarted();
+            break;
+        case MPV_EVENT_PLAYBACK_RESTART:
+            emit playbackRestarted();
+            break;
         case MPV_EVENT_END_FILE: {
             const auto *eof = static_cast<mpv_event_end_file *>(event->data);
             if (eof) {

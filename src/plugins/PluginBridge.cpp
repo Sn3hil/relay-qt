@@ -1,4 +1,5 @@
 #include "plugins/PluginBridge.h"
+#include "plugins/SyncplayClient.h"
 
 #include <QDir>
 #include <QFile>
@@ -57,6 +58,13 @@ QVariant PluginSettingsProxy::get(const QString &key) const {
         const QJsonObject obj = config_->pluginSettings(manifest_.id);
         if (obj.contains(key)) {
             return obj.value(key).toVariant();
+        }
+        if (manifest_.id == QLatin1String("relay.builtin.syncplay") &&
+            key == QLatin1String("tlsMode") &&
+            obj.contains(QStringLiteral("useTls"))) {
+            return obj.value(QStringLiteral("useTls")).toBool()
+                ? QStringLiteral("auto")
+                : QStringLiteral("off");
         }
     }
     return defaultForKey(key);
@@ -117,7 +125,11 @@ PluginPlayerProxy::PluginPlayerProxy(const PluginManifest &manifest,
     if (mpv_) {
         connect(mpv_, &relay::core::PlayerBackend::positionChanged, this, &PluginPlayerProxy::positionChanged);
         connect(mpv_, &relay::core::PlayerBackend::pausedChanged, this, &PluginPlayerProxy::pausedChanged);
+        connect(mpv_, &relay::core::PlayerBackend::bufferingChanged, this, &PluginPlayerProxy::bufferingChanged);
         connect(mpv_, &relay::core::PlayerBackend::durationChanged, this, &PluginPlayerProxy::durationChanged);
+        connect(mpv_, &relay::player::MpvController::speedChanged, this, &PluginPlayerProxy::speedChanged);
+        connect(mpv_, &relay::core::PlayerBackend::seekStarted, this, &PluginPlayerProxy::seekStarted);
+        connect(mpv_, &relay::core::PlayerBackend::playbackRestarted, this, &PluginPlayerProxy::playbackRestarted);
         connect(mpv_, &relay::core::PlayerBackend::mediaEnded, this, &PluginPlayerProxy::ended);
     }
 }
@@ -130,12 +142,20 @@ bool PluginPlayerProxy::isPaused() const {
     return hasPerm(QStringLiteral("player.read")) && mpv_ ? mpv_->isPaused() : true;
 }
 
+bool PluginPlayerProxy::isBuffering() const {
+    return hasPerm(QStringLiteral("player.read")) && mpv_ ? mpv_->isBuffering() : false;
+}
+
 double PluginPlayerProxy::position() const {
     return hasPerm(QStringLiteral("player.read")) && mpv_ ? mpv_->position() : 0.0;
 }
 
 double PluginPlayerProxy::duration() const {
     return hasPerm(QStringLiteral("player.read")) && mpv_ ? mpv_->duration() : 0.0;
+}
+
+double PluginPlayerProxy::speed() const {
+    return hasPerm(QStringLiteral("player.read")) && mpv_ ? mpv_->speed() : 1.0;
 }
 
 QString PluginPlayerProxy::title() const {
@@ -204,6 +224,10 @@ void PluginPlayerProxy::seek(double seconds) {
 
 void PluginPlayerProxy::seekRelative(double deltaSeconds) {
     if (hasPerm(QStringLiteral("player.control")) && mpv_) mpv_->seekRelative(deltaSeconds);
+}
+
+void PluginPlayerProxy::setSpeed(double speed) {
+    if (hasPerm(QStringLiteral("player.control")) && mpv_) mpv_->setSpeed(speed);
 }
 
 QVariantMap PluginPlayerProxy::captureScreenshot(const QString &relativePath, bool includeSubtitles) {
@@ -401,6 +425,18 @@ PluginBridge::PluginBridge(const PluginManifest &manifest,
     , player_(manifest_, dataDir_, playback, mpv, this)
     , storage_(manifest_, dataDir_, &settings_, this)
     , ui_(manifest_.id, app, this)
-    , http_(manifest_, nam, this) {}
+    , http_(manifest_, nam, this) {
+    if (manifest_.id == QLatin1String("relay.builtin.syncplay")) {
+        syncplay_ = new SyncplayClient(this);
+        syncplay_->attachPlayer(&player_);
+        connect(syncplay_, &SyncplayClient::syncError, &ui_, [this](const QString &msg) {
+            ui_.showToast(QStringLiteral("Syncplay: %1").arg(msg), QStringLiteral("error"));
+        });
+    }
+}
+
+QObject *PluginBridge::syncplay() const {
+    return syncplay_;
+}
 
 }
