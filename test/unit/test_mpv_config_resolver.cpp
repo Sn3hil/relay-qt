@@ -78,7 +78,7 @@ private slots:
         const QString confPath = dir.filePath(QStringLiteral("mpv.conf"));
         QFile f(confPath);
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
-        f.write("hwdec=vaapi\n");
+        f.write("hwdec=vaapi\nosd-level=2\nosd-font=Inter\n");
         f.close();
 
         const QString inputPath = dir.filePath(QStringLiteral("input.conf"));
@@ -100,6 +100,13 @@ private slots:
         mf.write("-- folder lua plugin\n");
         mf.close();
 
+        QDir(dir.path()).mkpath(QStringLiteral("script-opts"));
+        const QString scriptOptPath = dir.filePath(QStringLiteral("script-opts/helper.conf"));
+        QFile sof(scriptOptPath);
+        QVERIFY(sof.open(QIODevice::WriteOnly | QIODevice::Text));
+        sof.write("# script options\ngreeting=hello,world\ncolor=#FF00AA\n");
+        sof.close();
+
         MpvUiOverrides overrides;
         overrides.hwdec.clear();
 
@@ -111,13 +118,21 @@ private slots:
         QCOMPARE(findOptionValue(resolved, QStringLiteral("input-default-bindings")), QStringLiteral("yes"));
         QCOMPARE(findOptionValue(resolved, QStringLiteral("input-conf")), inputPath);
         QCOMPARE(findOptionValue(resolved, QStringLiteral("hwdec")), QStringLiteral("vaapi"));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("osd-level")), QStringLiteral("2"));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("osd-font")), QStringLiteral("Inter"));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("osd-bar")), QStringLiteral("no"));
+        QVERIFY(resolved.warnings.isEmpty());
         QVERIFY(resolved.inputBindings.contains(QStringLiteral("Ctrl+r")));
         QVERIFY(resolved.loadedFiles.contains(confPath));
         QVERIFY(resolved.loadedFiles.contains(inputPath));
         QVERIFY(resolved.loadedFiles.contains(luaPath));
         QVERIFY(resolved.loadedFiles.contains(dir.filePath(QStringLiteral("scripts/mod"))));
+        QVERIFY(resolved.loadedFiles.contains(scriptOptPath));
         QVERIFY(resolved.scriptPaths.contains(luaPath));
         QVERIFY(resolved.scriptPaths.contains(dir.filePath(QStringLiteral("scripts/mod"))));
+        QVERIFY(resolved.scriptOpts.contains(qMakePair(QStringLiteral("helper-greeting"), QStringLiteral("hello,world"))));
+        QVERIFY(resolved.scriptOpts.contains(qMakePair(QStringLiteral("helper-color"), QStringLiteral("#FF00AA"))));
+        QCOMPARE(findOptionValue(resolved, QStringLiteral("helper-greeting")), QString());
     }
 };
 

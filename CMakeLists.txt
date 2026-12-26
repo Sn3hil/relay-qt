@@ -167,12 +167,19 @@ if(RELAY_BUILD_APP AND Qt6Gui_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOU
     set(MACOSX_BUNDLE_EXECUTABLE_NAME "Relay")
     set(MACOSX_BUNDLE_BUNDLE_NAME "Relay")
     set(MACOSX_BUNDLE_GUI_IDENTIFIER "dev.relay.client")
+    set(MACOSX_BUNDLE_ICON_FILE "Relay.icns")
+    set(RELAY_MACOS_ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Relay.icns")
+    set_source_files_properties("${RELAY_MACOS_ICON}" PROPERTIES
+      MACOSX_PACKAGE_LOCATION "Resources"
+    )
+    target_sources(relay-qt PRIVATE "${RELAY_MACOS_ICON}")
     set(RELAY_MACOS_CODESIGN_IDENTITY "-" CACHE STRING "macOS code signing identity (- for ad-hoc)")
     set_target_properties(relay-qt PROPERTIES
       MACOSX_BUNDLE TRUE
       OUTPUT_NAME "Relay"
       MACOSX_BUNDLE_BUNDLE_NAME "${MACOSX_BUNDLE_BUNDLE_NAME}"
       MACOSX_BUNDLE_GUI_IDENTIFIER "${MACOSX_BUNDLE_GUI_IDENTIFIER}"
+      MACOSX_BUNDLE_ICON_FILE "${MACOSX_BUNDLE_ICON_FILE}"
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in"
     )
   endif()

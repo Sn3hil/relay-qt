@@ -840,6 +840,8 @@ Item {
     GridView {
         id: moviesGrid
         readonly property bool shown: root.mode === "movies"
+        property bool stayAtTop: true
+        property real _lastOriginY: 0
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
         anchors.top: parent.top
@@ -853,6 +855,31 @@ Item {
         cacheBuffer: 420
         activeFocusOnTab: moviesGrid.shown && moviesGrid.count > 0 && (root.moviesFiltered || root.featuredSlides.length === 0)
         keyNavigationEnabled: false
+
+        function snapToTopIfPinned() {
+            if (stayAtTop && !dragging && !moving) {
+                positionViewAtBeginning();
+            }
+            _lastOriginY = originY;
+        }
+
+        Component.onCompleted: {
+            _lastOriginY = originY;
+            Qt.callLater(snapToTopIfPinned);
+        }
+        onOriginYChanged: {
+            if (stayAtTop && !dragging && !moving) {
+                Qt.callLater(snapToTopIfPinned);
+            } else {
+                _lastOriginY = originY;
+            }
+        }
+        onContentYChanged: {
+            if (Math.abs(originY - _lastOriginY) < 1.0) {
+                stayAtTop = (contentY <= originY + 4.0);
+            }
+        }
+        onHeightChanged: Qt.callLater(snapToTopIfPinned)
 
         readonly property int targetCardW: Math.round(178 * theme.uiScale)
         readonly property int cols: Math.max(2, Math.floor(width / (targetCardW + root.colGap)))
@@ -977,6 +1004,8 @@ Item {
     GridView {
         id: showsGrid
         readonly property bool shown: root.mode === "shows"
+        property bool stayAtTop: true
+        property real _lastOriginY: 0
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
         anchors.top: parent.top
@@ -990,6 +1019,31 @@ Item {
         cacheBuffer: 420
         activeFocusOnTab: showsGrid.shown && showsGrid.count > 0 && (root.showsFiltered || root.featuredSlides.length === 0)
         keyNavigationEnabled: false
+
+        function snapToTopIfPinned() {
+            if (stayAtTop && !dragging && !moving) {
+                positionViewAtBeginning();
+            }
+            _lastOriginY = originY;
+        }
+
+        Component.onCompleted: {
+            _lastOriginY = originY;
+            Qt.callLater(snapToTopIfPinned);
+        }
+        onOriginYChanged: {
+            if (stayAtTop && !dragging && !moving) {
+                Qt.callLater(snapToTopIfPinned);
+            } else {
+                _lastOriginY = originY;
+            }
+        }
+        onContentYChanged: {
+            if (Math.abs(originY - _lastOriginY) < 1.0) {
+                stayAtTop = (contentY <= originY + 4.0);
+            }
+        }
+        onHeightChanged: Qt.callLater(snapToTopIfPinned)
 
         readonly property int targetCardW: Math.round(178 * theme.uiScale)
         readonly property int cols: Math.max(2, Math.floor(width / (targetCardW + root.colGap)))

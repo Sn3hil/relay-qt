@@ -24,6 +24,7 @@ Item {
     property bool settingsOpen: false
     property bool resizingWidth: false
     property bool showPassword: false
+    property bool chatOverlayEnabled: true
     property int fontSizePx: 12
     property int sidebarWidthPx: 340
     readonly property int requestedWidth: sidebarWidthPx
@@ -67,10 +68,17 @@ Item {
         return Math.max(minV, Math.min(maxV, Math.round(n)));
     }
 
+    function effectiveChatOverlayEnabled() {
+        if (!pluginApi) return true;
+        var val = pluginApi.settings.get("chatOverlayEnabled");
+        return (val === undefined || val === null) ? true : Boolean(val);
+    }
+
     function syncAppearanceFromSettings() {
         if (!pluginApi) return;
         fontSizePx = clampInt(pluginApi.settings.get("fontSize"), 10, 18, 12);
         sidebarWidthPx = clampInt(pluginApi.settings.get("sidebarWidth"), 260, 560, 340);
+        chatOverlayEnabled = effectiveChatOverlayEnabled();
     }
 
     function effectiveTlsMode() {
@@ -90,6 +98,7 @@ Item {
         settingsRoomEdit.setSyncedText(pluginApi.settings.get("room") || "relay-room");
         passwordEdit.setSyncedText(pluginApi.settings.get("password") || "");
         autoConnectToggle.checked = Boolean(pluginApi.settings.get("autoConnect"));
+        chatOverlayToggle.checked = effectiveChatOverlayEnabled();
         syncAppearanceFromSettings();
     }
 
@@ -116,6 +125,7 @@ Item {
 
         pluginApi.settings.set("password", passwordEdit.text);
         pluginApi.settings.set("autoConnect", autoConnectToggle.checked);
+        pluginApi.settings.set("chatOverlayEnabled", chatOverlayToggle.checked);
     }
 
     function initializeFromApi() {
@@ -140,8 +150,11 @@ Item {
                 var r = value ? String(value) : "";
                 if (!roomInput.activeFocus) roomInput.text = r;
                 if (root.settingsOpen && !settingsRoomEdit.fieldFocused) settingsRoomEdit.setSyncedText(r);
-            } else if (key === "fontSize" || key === "sidebarWidth") {
+            } else if (key === "fontSize" || key === "sidebarWidth" || key === "chatOverlayEnabled") {
                 root.syncAppearanceFromSettings();
+                if (root.settingsOpen && key === "chatOverlayEnabled") {
+                    chatOverlayToggle.checked = root.chatOverlayEnabled;
+                }
             } else if (root.settingsOpen) {
                 if (key === "host" && !hostEdit.fieldFocused) hostEdit.setSyncedText(String(value || ""));
                 else if (key === "port" && !portEdit.fieldFocused) portEdit.setSyncedText(String(value || 8999));
@@ -760,13 +773,57 @@ Item {
                 }
             }
 
-            Text {
-                text: "Room Chat"
-                textFormat: Text.PlainText
-                color: root.textMuted
-                font.family: root.fontBody
-                font.pixelSize: root.fsSmall
-                font.bold: true
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Room Chat"
+                    textFormat: Text.PlainText
+                    color: root.textMuted
+                    font.family: root.fontBody
+                    font.pixelSize: root.fsSmall
+                    font.bold: true
+                }
+
+                Rectangle {
+                    implicitWidth: overlayToggleRow.implicitWidth + 14
+                    height: 24
+                    radius: 12
+                    color: root.chatOverlayEnabled ? "#1F3F2E" : root.bgElevated
+                    border.color: root.chatOverlayEnabled ? "#57D996" : root.borderCol
+                    border.width: 1
+
+                    RowLayout {
+                        id: overlayToggleRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        SidebarIcon {
+                            icon: root.chatOverlayEnabled ? "check_circle" : "radio_button_unchecked"
+                            size: Math.max(12, root.fsSmall + 1)
+                            color: root.chatOverlayEnabled ? "#57D996" : root.textMuted
+                        }
+                        Text {
+                            text: "Overlay"
+                            textFormat: Text.PlainText
+                            color: root.chatOverlayEnabled ? "#57D996" : root.textSecondary
+                            font.family: root.fontBody
+                            font.pixelSize: Math.max(9, root.fsSmall - 1)
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var next = !root.chatOverlayEnabled;
+                            root.chatOverlayEnabled = next;
+                            if (pluginApi) pluginApi.settings.set("chatOverlayEnabled", next);
+                        }
+                    }
+                }
             }
 
             ListView {
@@ -886,6 +943,16 @@ Item {
                         var next = Math.round(v);
                         root.sidebarWidthPx = next;
                         if (pluginApi) pluginApi.settings.set("sidebarWidth", next);
+                    }
+                }
+
+                CompactToggleRow {
+                    id: chatOverlayToggle
+                    label: "In-Player Chat Overlay"
+                    description: "Show the latest 3 messages over the video for 5s and press Enter to reply."
+                    onToggled: function(v) {
+                        root.chatOverlayEnabled = v;
+                        if (pluginApi) pluginApi.settings.set("chatOverlayEnabled", v);
                     }
                 }
 

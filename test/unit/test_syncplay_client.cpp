@@ -62,6 +62,8 @@ public:
     bool lastReadyFeature = false;
     bool sawReadySet = false;
     bool lastReadyValue = false;
+    bool sawFileSet = false;
+    bool sawRoomInFileSet = false;
     QString lastChatSent;
     int stateSeekCount = 0;
 
@@ -90,6 +92,12 @@ private:
             }
         } else if (obj.contains(QStringLiteral("Set"))) {
             const QJsonObject s = obj.value(QStringLiteral("Set")).toObject();
+            if (s.contains(QStringLiteral("file"))) {
+                sawFileSet = true;
+                if (s.contains(QStringLiteral("room"))) {
+                    sawRoomInFileSet = true;
+                }
+            }
             if (s.contains(QStringLiteral("ready"))) {
                 sawReadySet = true;
                 lastReadyValue = s.value(QStringLiteral("ready")).toObject().value(QStringLiteral("isReady")).toBool();
@@ -193,16 +201,34 @@ private slots:
         QTRY_COMPARE(syncplay.participants().size(), 2);
         QCOMPARE(syncplay.participants().at(1).toMap().value(QStringLiteral("hasReady")).toBool(), true);
 
+        PlayRequest req;
+        req.accountId = 1;
+        req.torrentId = 2;
+        req.fileId = 3;
+        req.title = QStringLiteral("Arrival.mkv");
+        playback.startPlayback(req);
+        QTRY_VERIFY(server.sawFileSet);
+        QVERIFY2(!server.sawRoomInFileSet,
+                 "Set.file must not repeat 'room' or Syncplay servers emit a spurious left+doSeek reset");
+        playback.stopPlayback();
+
         syncplay.toggleReady();
         QTRY_VERIFY(server.sawReadySet);
         QCOMPARE(syncplay.isReady(), false);
 
         QSignalSpy chatSpy(&syncplay, &SyncplayClient::chatMessagesChanged);
+        QSignalSpy chatAddedSpy(&syncplay, &SyncplayClient::chatMessageAdded);
         syncplay.sendChat(QStringLiteral("starting now"));
         QTRY_COMPARE(server.lastChatSent, QStringLiteral("starting now"));
         QTRY_VERIFY(chatSpy.count() >= 1);
+        QTRY_VERIFY(chatAddedSpy.count() >= 1);
         QCOMPARE(syncplay.chatMessages().last().toMap().value(QStringLiteral("sender")).toString(),
                  QStringLiteral("bob"));
+        const QList<QVariant> lastAdded = chatAddedSpy.last();
+        QCOMPARE(lastAdded.at(0).toString(), QStringLiteral("bob"));
+        QCOMPARE(lastAdded.at(1).toString(), QStringLiteral("ready!"));
+        QVERIFY(!lastAdded.at(2).toString().isEmpty());
+        QCOMPARE(lastAdded.at(3).toBool(), false);
 
         server.sendJson(QJsonObject{{QStringLiteral("Set"), QJsonObject{
             {QStringLiteral("user"), QJsonObject{
