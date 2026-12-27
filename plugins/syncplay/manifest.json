@@ -80,8 +80,32 @@
       "key": "chatOverlayEnabled",
       "type": "bool",
       "label": "Show In-Player Chat Overlay",
-      "description": "Show recent room messages over the video and press Enter to reply.",
+      "description": "Show live room messages over the video (clears after inactivity) and press Enter to reply.",
       "default": true
+    },
+    {
+      "key": "chatOverlayOpacity",
+      "type": "int",
+      "control": "slider",
+      "unit": "%",
+      "label": "Overlay Background Opacity",
+      "description": "Backdrop opacity behind live chat overlay messages (0% is fully transparent).",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 0
+    },
+    {
+      "key": "chatOverlayFontSize",
+      "type": "int",
+      "control": "slider",
+      "unit": "px",
+      "label": "Overlay Font Size",
+      "description": "Font size used for in-player chat overlay messages and prompt.",
+      "min": 10,
+      "max": 28,
+      "step": 1,
+      "default": 14
     },
     {
       "key": "fontSize",

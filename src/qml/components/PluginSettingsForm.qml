@@ -28,6 +28,9 @@ ColumnLayout {
             required property var modelData
             readonly property string fieldKey: modelData.key || ""
             readonly property string fieldType: modelData.type || "string"
+            readonly property bool isSlider: (fieldType === "int" || fieldType === "float") &&
+                                             String(modelData.control || "") === "slider" &&
+                                             modelData.min !== undefined && modelData.max !== undefined
             readonly property string pluginId: pluginApi ? String(pluginApi.id || "") : ""
             property var currentValue: pluginApi ? pluginApi.settings.get(fieldKey) : modelData.default
             readonly property var keyConflicts: {
@@ -241,7 +244,7 @@ ColumnLayout {
                 }
 
                 RowLayout {
-                    visible: fieldType === "int" || fieldType === "float"
+                    visible: (fieldType === "int" || fieldType === "float") && !fieldItem.isSlider
                     spacing: 8
 
                     Rectangle {
@@ -354,6 +357,108 @@ ColumnLayout {
                                 pluginApi.settings.set(fieldKey, next);
                             }
                         }
+                    }
+                }
+
+                RowLayout {
+                    id: sliderRow
+                    visible: fieldItem.isSlider
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    readonly property real minVal: modelData.min !== undefined ? Number(modelData.min) : 0
+                    readonly property real maxVal: modelData.max !== undefined ? Number(modelData.max) : 100
+                    readonly property real stepVal: modelData.step !== undefined ? Math.max(0.0001, Number(modelData.step)) : (fieldType === "int" ? 1 : 0.05)
+                    readonly property real curNum: {
+                        var raw = (fieldItem.currentValue !== undefined && fieldItem.currentValue !== null)
+                                  ? Number(fieldItem.currentValue)
+                                  : Number(modelData.default || minVal);
+                        return isNaN(raw) ? minVal : Math.max(minVal, Math.min(maxVal, raw));
+                    }
+                    readonly property real ratio: (maxVal > minVal)
+                        ? Math.max(0.0, Math.min(1.0, (curNum - minVal) / (maxVal - minVal)))
+                        : 0.0
+
+                    function setSnappedValue(rawVal) {
+                        if (!pluginApi) return;
+                        var snapped = minVal + Math.round((rawVal - minVal) / stepVal) * stepVal;
+                        var clamped = Math.max(minVal, Math.min(maxVal, snapped));
+                        var out = (fieldType === "int") ? Math.round(clamped) : Math.round(clamped * 1000) / 1000;
+                        pluginApi.settings.set(fieldKey, out);
+                    }
+
+                    Item {
+                        id: sliderControl
+                        objectName: "pluginSlider_" + fieldItem.fieldKey
+                        Layout.fillWidth: true
+                        height: 24
+                        activeFocusOnTab: fieldItem.isSlider
+                        Keys.onLeftPressed: sliderRow.setSnappedValue(sliderRow.curNum - sliderRow.stepVal)
+                        Keys.onRightPressed: sliderRow.setSnappedValue(sliderRow.curNum + sliderRow.stepVal)
+
+                        function updateFromMouseX(mx) {
+                            var r = Math.max(0.0, Math.min(1.0, mx / Math.max(1, width)));
+                            sliderRow.setSnappedValue(sliderRow.minVal + r * (sliderRow.maxVal - sliderRow.minVal));
+                        }
+
+                        Rectangle {
+                            id: sliderTrack
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            height: 5
+                            radius: 2.5
+                            color: theme.surfaceElevated
+                            border.color: sliderControl.activeFocus ? "#FFFFFF" : "transparent"
+                            border.width: sliderControl.activeFocus ? 1 : 0
+
+                            Rectangle {
+                                height: parent.height
+                                radius: 2.5
+                                width: parent.width * sliderRow.ratio
+                                color: theme.accent
+                            }
+                        }
+
+                        Rectangle {
+                            width: 14
+                            height: 14
+                            radius: 7
+                            anchors.verticalCenter: sliderTrack.verticalCenter
+                            x: Math.max(0, Math.min(sliderControl.width - width,
+                                                    sliderRow.ratio * sliderControl.width - width / 2))
+                            color: theme.primaryCtaBg
+                            border.color: sliderControl.activeFocus ? theme.accent : theme.surfaceBorder
+                            border.width: 1
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            preventStealing: true
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: function(m) {
+                                sliderControl.forceActiveFocus();
+                                sliderControl.updateFromMouseX(m.x);
+                            }
+                            onPositionChanged: function(m) {
+                                if (pressed) sliderControl.updateFromMouseX(m.x);
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.preferredWidth: 52
+                        horizontalAlignment: Text.AlignRight
+                        text: {
+                            var numStr = (fieldType === "int")
+                                ? String(Math.round(sliderRow.curNum))
+                                : String(Math.round(sliderRow.curNum * 100) / 100);
+                            return numStr + String(modelData.unit || "");
+                        }
+                        textFormat: Text.PlainText
+                        color: theme.textSecondary
+                        font.family: theme.fontFamilyBody
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
                     }
                 }
 

@@ -25,6 +25,8 @@ Item {
     property bool resizingWidth: false
     property bool showPassword: false
     property bool chatOverlayEnabled: true
+    property int chatOverlayOpacity: 0
+    property int chatOverlayFontSize: 14
     property int fontSizePx: 12
     property int sidebarWidthPx: 340
     readonly property int requestedWidth: sidebarWidthPx
@@ -74,11 +76,23 @@ Item {
         return (val === undefined || val === null) ? true : Boolean(val);
     }
 
+    function effectiveChatOverlayOpacity() {
+        if (!pluginApi) return 0;
+        return clampInt(pluginApi.settings.get("chatOverlayOpacity"), 0, 100, 0);
+    }
+
+    function effectiveChatOverlayFontSize() {
+        if (!pluginApi) return 14;
+        return clampInt(pluginApi.settings.get("chatOverlayFontSize"), 10, 28, 14);
+    }
+
     function syncAppearanceFromSettings() {
         if (!pluginApi) return;
         fontSizePx = clampInt(pluginApi.settings.get("fontSize"), 10, 18, 12);
         sidebarWidthPx = clampInt(pluginApi.settings.get("sidebarWidth"), 260, 560, 340);
         chatOverlayEnabled = effectiveChatOverlayEnabled();
+        chatOverlayOpacity = effectiveChatOverlayOpacity();
+        chatOverlayFontSize = effectiveChatOverlayFontSize();
     }
 
     function effectiveTlsMode() {
@@ -150,7 +164,9 @@ Item {
                 var r = value ? String(value) : "";
                 if (!roomInput.activeFocus) roomInput.text = r;
                 if (root.settingsOpen && !settingsRoomEdit.fieldFocused) settingsRoomEdit.setSyncedText(r);
-            } else if (key === "fontSize" || key === "sidebarWidth" || key === "chatOverlayEnabled") {
+            } else if (key === "fontSize" || key === "sidebarWidth" ||
+                       key === "chatOverlayEnabled" || key === "chatOverlayOpacity" ||
+                       key === "chatOverlayFontSize") {
                 root.syncAppearanceFromSettings();
                 if (root.settingsOpen && key === "chatOverlayEnabled") {
                     chatOverlayToggle.checked = root.chatOverlayEnabled;
@@ -949,10 +965,42 @@ Item {
                 CompactToggleRow {
                     id: chatOverlayToggle
                     label: "In-Player Chat Overlay"
-                    description: "Show the latest 3 messages over the video for 5s and press Enter to reply."
+                    description: "Show live room messages over the video (clears after 5s of inactivity) and press Enter to reply."
                     onToggled: function(v) {
                         root.chatOverlayEnabled = v;
                         if (pluginApi) pluginApi.settings.set("chatOverlayEnabled", v);
+                    }
+                }
+
+                CompactSliderRow {
+                    visible: root.chatOverlayEnabled
+                    label: "Overlay Background Opacity"
+                    valueText: root.chatOverlayOpacity + "%"
+                    value: root.chatOverlayOpacity
+                    from: 0
+                    to: 100
+                    stepSize: 5
+                    defaultValue: 0
+                    onValueEdited: function(v) {
+                        var next = Math.round(v);
+                        root.chatOverlayOpacity = next;
+                        if (pluginApi) pluginApi.settings.set("chatOverlayOpacity", next);
+                    }
+                }
+
+                CompactSliderRow {
+                    visible: root.chatOverlayEnabled
+                    label: "Overlay Font Size"
+                    valueText: root.chatOverlayFontSize + " px"
+                    value: root.chatOverlayFontSize
+                    from: 10
+                    to: 28
+                    stepSize: 1
+                    defaultValue: 14
+                    onValueEdited: function(v) {
+                        var next = Math.round(v);
+                        root.chatOverlayFontSize = next;
+                        if (pluginApi) pluginApi.settings.set("chatOverlayFontSize", next);
                     }
                 }
 

@@ -115,8 +115,8 @@ The Settings panel automatically renders themed controls for each entry in `sett
 | `"string"` | `placeholder`, `default` | Text input |
 | `"secret"` | `placeholder`, `default` | Masked password input (stored via keyring/secret store when available) |
 | `"bool"` | `default` | Toggle switch |
-| `"int"` | `min`, `max`, `step`, `default` | Stepper / numeric input |
-| `"float"` | `min`, `max`, `step`, `default` | Decimal input / slider |
+| `"int"` | `min`, `max`, `step`, `default`, optional `control: "slider"`, `unit` | Stepper / numeric input (or slider when `control: "slider"`) |
+| `"float"` | `min`, `max`, `step`, `default`, optional `control: "slider"`, `unit` | Decimal input (or slider when `control: "slider"`) |
 | `"select"` | `options`: `[{"label": "...", "value": "..."}]`, `default` | Dropdown matching app menu style |
 | `"file"` | `filters`: `["*.conf", "*"]`, `default` | File picker |
 | `"directory"` | `default` | Folder picker |

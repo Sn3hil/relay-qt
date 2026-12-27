@@ -422,9 +422,9 @@ private slots:
         QVERIFY(!pluginManager.activeOsdOverlays().isEmpty());
         QString syncplayOverlayQml;
         for (const QVariant &v : pluginManager.activeOsdOverlays()) {
-            const QVariantMap map = v.toMap();
-            if (map.value(QStringLiteral("pluginId")).toString() == QLatin1String("relay.builtin.syncplay")) {
-                syncplayOverlayQml = map.value(QStringLiteral("qmlUrl")).toString();
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("pluginId")).toString() == QLatin1String("relay.builtin.syncplay")) {
+                syncplayOverlayQml = m.value(QStringLiteral("qmlUrl")).toString();
                 break;
             }
         }
@@ -445,8 +445,15 @@ private slots:
         delete ovItem;
 
         QVERIFY(!pluginManager.activeSidebars().isEmpty());
-        const QString syncplayQml =
-            pluginManager.activeSidebars().first().toMap().value(QStringLiteral("qmlUrl")).toString();
+        QString syncplayQml;
+        for (const QVariant &v : pluginManager.activeSidebars()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("pluginId")).toString() == QLatin1String("relay.builtin.syncplay")) {
+                syncplayQml = m.value(QStringLiteral("qmlUrl")).toString();
+                break;
+            }
+        }
+        QVERIFY(!syncplayQml.isEmpty());
         QQmlComponent sbComp(&engine, QUrl(syncplayQml));
         QVERIFY2(sbComp.isReady(), qPrintable(sbComp.errorString()));
         QObject *sbObj = sbComp.createWithInitialProperties({
@@ -997,26 +1004,45 @@ Window {
                             QStringLiteral("movie-room"));
         QTRY_VERIFY(sp->isConnected());
 
-        // Incoming chat shows in live overlay toast list even while OSD is hidden.
+        // Incoming chat populates active overlay buffer without waking OSD.
         pvItem->setProperty("osdVisible", false);
         sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
             {QStringLiteral("username"), QStringLiteral("bob")},
             {QStringLiteral("message"), QStringLiteral("hello fullscreen!")},
         }}});
+        QQuickItem *overlayItem = findByName(pvItem, QStringLiteral("syncplayOverlayRoot"));
+        QVERIFY(overlayItem != nullptr);
         QQuickItem *toastList = findByName(pvItem, QStringLiteral("syncplayOverlayToasts"));
         QVERIFY(toastList != nullptr);
         QTRY_VERIFY(toastList->property("count").toInt() >= 2);
         QCOMPARE(toastList->isVisible(), true);
 
-        // Verify defaults: enabled, max 3 messages, 5s auto-fade.
-        QCOMPARE(toastList->property("count").toInt(), 2);
+        // Verify defaults: enabled, 0% background opacity, 14px font size, 5s inactivity timeout, 8-line cap.
         QCOMPARE(bridge->settings()->get(QStringLiteral("chatOverlayEnabled")).toBool(), true);
-        QQuickItem *overlayItem = toastList->parentItem()->parentItem();
-        QVERIFY(overlayItem != nullptr);
-        QCOMPARE(overlayItem->property("maxVisibleMessages").toInt(), 3);
+        QCOMPARE(bridge->settings()->get(QStringLiteral("chatOverlayOpacity")).toInt(), 0);
+        QCOMPARE(bridge->settings()->get(QStringLiteral("chatOverlayFontSize")).toInt(), 14);
+        QCOMPARE(overlayItem->property("bgOpacityPct").toInt(), 0);
+        QCOMPARE(overlayItem->property("fontSizePx").toInt(), 14);
+        QCOMPARE(overlayItem->property("maxVisibleMessages").toInt(), 8);
         QCOMPARE(overlayItem->property("messageLifetimeMs").toInt(), 5000);
 
-        // Sending 2 more messages caps the visible overlay list at 3.
+        // Updating opacity and font size settings dynamically updates overlay appearance.
+        QQuickItem *surface = findByName(pvItem, QStringLiteral("syncplayOverlaySurface"));
+        QVERIFY(surface != nullptr);
+        QCOMPARE(surface->property("color").value<QColor>().alpha(), 0);
+        bridge->settings()->set(QStringLiteral("chatOverlayOpacity"), 55);
+        QCOMPARE(overlayItem->property("bgOpacityPct").toInt(), 55);
+        QVERIFY(surface->property("color").value<QColor>().alpha() > 120);
+        bridge->settings()->set(QStringLiteral("chatOverlayOpacity"), 0);
+        QCOMPARE(surface->property("color").value<QColor>().alpha(), 0);
+
+        bridge->settings()->set(QStringLiteral("chatOverlayFontSize"), 20);
+        QCOMPARE(overlayItem->property("fontSizePx").toInt(), 20);
+        bridge->settings()->set(QStringLiteral("chatOverlayFontSize"), 14);
+        QCOMPARE(overlayItem->property("fontSizePx").toInt(), 14);
+
+        // Ongoing messages before inactivity timeout stay accumulated in the active buffer.
+        const int beforeMore = toastList->property("count").toInt();
         sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
             {QStringLiteral("username"), QStringLiteral("bob")},
             {QStringLiteral("message"), QStringLiteral("msg 2")},
@@ -1025,9 +1051,59 @@ Window {
             {QStringLiteral("username"), QStringLiteral("bob")},
             {QStringLiteral("message"), QStringLiteral("msg 3")},
         }}});
-        QTRY_COMPARE(toastList->property("count").toInt(), 3);
+        QTRY_COMPARE(toastList->property("count").toInt(), beforeMore + 2);
 
-        // Disabling the overlay hides it, clears pending pills, and blocks Enter quick-chat.
+        // Keep the active buffer alive across continuous messages, then clear completely on inactivity.
+        QVERIFY(overlayItem->setProperty("messageLifetimeMs", 150));
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("msg 4")},
+        }}});
+        QTRY_COMPARE(toastList->property("count").toInt(), beforeMore + 3);
+        QTest::qWait(80);
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("final before expire")},
+        }}});
+        QTRY_COMPARE(toastList->property("count").toInt(), beforeMore + 4);
+        QTest::qWait(80);
+        // More than 150ms has elapsed since msg 4, yet only 80ms since the latest message, so history stays visible.
+        QCOMPARE(toastList->property("count").toInt(), beforeMore + 4);
+        // Once the inactivity timeout expires without new messages, the entire buffer clears.
+        QTRY_COMPARE_WITH_TIMEOUT(toastList->property("count").toInt(), 0, 1500);
+        QVERIFY(overlayItem->setProperty("messageLifetimeMs", 5000));
+
+        // Opening quick chat after expiration must NOT pull old room history into the overlay.
+        pvItem->forceActiveFocus();
+        QSignalSpy exitSpy(pvItem, SIGNAL(exitRequested()));
+        QKeyEvent enterEmptyOpen(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterEmptyOpen);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(chatInput->hasActiveFocus());
+        QCOMPARE(toastList->property("count").toInt(), 0);
+        QCOMPARE(toastList->isVisible(), false);
+
+        QQuickItem *promptItem = findByName(pvItem, QStringLiteral("syncplayQuickChatPrompt"));
+        QVERIFY(promptItem != nullptr);
+        QCOMPARE(promptItem->property("text").toString(), QStringLiteral(">"));
+        QCOMPARE(promptItem->isVisible(), true);
+        QCOMPARE(chatInput->isEnabled(), true);
+
+        QKeyEvent escEmptyPress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escEmptyPress);
+        QKeyEvent escEmptyRel(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escEmptyRel);
+        QCoreApplication::processEvents();
+        QCOMPARE(chatInput->isEnabled(), false);
+
+        // New message after clear starts a fresh single-message buffer.
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("fresh buffer msg")},
+        }}});
+        QTRY_COMPARE(toastList->property("count").toInt(), 1);
+
+        // Disabling the overlay hides it, clears pending messages, and blocks Enter quick-chat.
         bridge->settings()->set(QStringLiteral("chatOverlayEnabled"), false);
         QCoreApplication::processEvents();
         QCOMPARE(toastList->property("count").toInt(), 0);
@@ -1037,26 +1113,28 @@ Window {
         QCoreApplication::processEvents();
         QCOMPARE(chatInput->isEnabled(), false);
 
-        // Re-enable for the rest of the keyboard flow.
+        // Re-enable and receive a message before opening quick chat.
         bridge->settings()->set(QStringLiteral("chatOverlayEnabled"), true);
         pvItem->setProperty("osdVisible", false);
         QCoreApplication::processEvents();
         QCOMPARE(overlayItem->property("overlayEnabled").toBool(), true);
+        sendServerJson(QJsonObject{{QStringLiteral("Chat"), QJsonObject{
+            {QStringLiteral("username"), QStringLiteral("bob")},
+            {QStringLiteral("message"), QStringLiteral("active context line")},
+        }}});
+        QTRY_COMPARE(toastList->property("count").toInt(), 1);
 
-        // Press Enter: opens quick chat composer WITHOUT waking the OSD.
+        // Press Enter: opens quick chat composer WITHOUT waking OSD and keeps active buffer visible.
         pvItem->forceActiveFocus();
         QKeyEvent enterOpen(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         QCoreApplication::sendEvent(&win, &enterOpen);
         QCoreApplication::processEvents();
         QTRY_VERIFY(chatInput->hasActiveFocus());
         QCOMPARE(pvItem->property("osdVisible").toBool(), false);
-        QCOMPARE(toastList->isVisible(), false);
-        QQuickItem *historyCol = findByName(pvItem, QStringLiteral("syncplayOverlayHistory"));
-        QVERIFY(historyCol != nullptr);
-        QCOMPARE(historyCol->isVisible(), true);
+        QCOMPARE(toastList->isVisible(), true);
+        QCOMPARE(toastList->property("count").toInt(), 1);
 
         // Press Escape: closes composer without emitting exitRequested.
-        QSignalSpy exitSpy(pvItem, SIGNAL(exitRequested()));
         QKeyEvent escPress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QCoreApplication::sendEvent(&win, &escPress);
         QKeyEvent escRelease(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
@@ -1783,6 +1861,51 @@ Window {
         QCoreApplication::processEvents();
         svItem->setProperty("activeCategory", QStringLiteral("mpv"));
         QCoreApplication::processEvents();
+
+        // Verify PluginSettingsForm renders Syncplay's chatOverlayOpacity slider (default 0) cleanly
+        QQmlComponent formComp(&engine, QUrl(QStringLiteral("qrc:/relay/components/PluginSettingsForm.qml")));
+        QVERIFY2(formComp.isReady(), qPrintable(formComp.errorString()));
+        const QVariantList allPlugins = pluginManager.plugins();
+        QVariantList syncplaySchema;
+        for (const QVariant &pv : allPlugins) {
+            const QVariantMap pm = pv.toMap();
+            if (pm.value(QStringLiteral("id")).toString() == QLatin1String("relay.builtin.syncplay")) {
+                syncplaySchema = pm.value(QStringLiteral("settingsSchema")).toList();
+                break;
+            }
+        }
+        QVERIFY(!syncplaySchema.isEmpty());
+        auto *formItem = qobject_cast<QQuickItem *>(formComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("schema"), syncplaySchema},
+            {QStringLiteral("pluginApi"),
+             QVariant::fromValue(pluginManager.bridgeForPlugin(QStringLiteral("relay.builtin.syncplay")))},
+            {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("width"), 640},
+        }));
+        QVERIFY(formItem != nullptr);
+        formItem->setParentItem(win.contentItem());
+        QCoreApplication::processEvents();
+        QQuickItem *opacitySlider = nullptr;
+        QQuickItem *fontSlider = nullptr;
+        {
+            QList<QQuickItem *> stack{formItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->objectName() == QLatin1String("pluginSlider_chatOverlayOpacity")) {
+                    opacitySlider = cur;
+                } else if (cur->objectName() == QLatin1String("pluginSlider_chatOverlayFontSize")) {
+                    fontSlider = cur;
+                }
+                for (QQuickItem *k : cur->childItems()) stack.append(k);
+            }
+        }
+        QVERIFY(opacitySlider != nullptr);
+        QCOMPARE(opacitySlider->isVisible(), true);
+        QVERIFY(fontSlider != nullptr);
+        QCOMPARE(fontSlider->isVisible(), true);
+        delete formItem;
 
         delete svItem;
         delete pvItem;
