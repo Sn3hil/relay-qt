@@ -106,6 +106,13 @@
       "type": "keybind",
       "label": "Toggle Syncplay Panel Shortcut",
       "default": "Ctrl+Shift+S"
+    },
+    {
+      "key": "chatHotkey",
+      "type": "keybind",
+      "label": "Quick Chat Shortcut",
+      "description": "Opens the in-player chat composer when connected (yields automatically to mpv prompts and conflicting bindings).",
+      "default": "Return"
     }
   ],
   "actions": [
@@ -114,6 +121,12 @@
       "label": "Toggle Syncplay Panel",
       "settingKey": "hotkey",
       "defaultKeybind": "Ctrl+Shift+S"
+    },
+    {
+      "id": "open_quick_chat",
+      "label": "Open Quick Chat",
+      "settingKey": "chatHotkey",
+      "defaultKeybind": "Return"
     }
   ],
   "ui": {

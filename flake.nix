@@ -45,6 +45,7 @@
             pkgs.qt6.qtdeclarative
             pkgs.mpv-unwrapped
             pkgs.libass
+            pkgs.ffmpeg
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.qt6.qtwayland
           ];
@@ -53,8 +54,11 @@
             "-DRELAY_BUILD_TESTS=OFF"
           ];
 
-          # Prevent host qt5ct/qt6ct/Kvantum/Qt5 env vars from breaking pinned Qt ABIs
-          qtWrapperArgs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+          # Prevent host qt5ct/qt6ct/Kvantum/Qt5 env vars from breaking pinned Qt ABIs,
+          # and ensure ffmpeg is available at runtime for built-in plugins (thumbfast, recognize).
+          qtWrapperArgs = [
+            "--suffix" "PATH" ":" "${pkgs.lib.makeBinPath [ pkgs.ffmpeg ]}"
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             "--unset" "QT_QPA_PLATFORMTHEME"
             "--unset" "QT_STYLE_OVERRIDE"
             "--unset" "QML2_IMPORT_PATH"
@@ -83,6 +87,7 @@
             pkgs.qt6.qtdeclarative
             pkgs.mpv-unwrapped
             pkgs.libass
+            pkgs.ffmpeg
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.qt6.qtwayland
           ];

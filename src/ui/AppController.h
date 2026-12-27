@@ -7,12 +7,23 @@
 #include "core/RelayClient.h"
 #include "core/ThumbnailCache.h"
 
+#include <QColor>
+#include <QHash>
+#include <QImage>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+
+#include <memory>
+
+namespace relay::player {
+class MpvController;
+}
 
 namespace relay::ui {
 
@@ -41,6 +52,8 @@ class AppController final : public QObject {
     Q_PROPERTY(bool toastVisible READ isToastVisible NOTIFY toastChanged)
     Q_PROPERTY(QString toastMessage READ toastMessage NOTIFY toastChanged)
     Q_PROPERTY(QString toastLevel READ toastLevel NOTIFY toastChanged)
+    Q_PROPERTY(QColor heroBannerAccent READ heroBannerAccent NOTIFY heroBannerAccentChanged)
+    Q_PROPERTY(bool hasHeroBannerAccent READ hasHeroBannerAccent NOTIFY heroBannerAccentChanged)
 
 public:
     AppController(relay::core::Config *config,
@@ -49,6 +62,7 @@ public:
                   relay::core::PlaybackCoordinator *playback,
                   relay::core::ThumbnailCache *thumbnailCache = nullptr,
                   QObject *parent = nullptr);
+    ~AppController() override;
 
     relay::core::ContinueWatchingModel *continueWatchingModel() { return &continueWatchingModel_; }
     relay::core::MovieListModel *moviesModel() { return &moviesModel_; }
@@ -69,7 +83,14 @@ public:
     QString toastMessage() const { return toastMessage_; }
     QString toastLevel() const { return toastLevel_; }
 
+    QColor heroBannerAccent() const { return heroBannerAccent_; }
+    bool hasHeroBannerAccent() const { return hasHeroBannerAccent_; }
+    Q_INVOKABLE void updateHeroBannerAccentUrl(const QString &url);
+    Q_INVOKABLE void preloadHeroBannerAccentUrl(const QString &url);
+    static QColor extractAccentFromImage(const QImage &image);
+
     Q_INVOKABLE void refreshLibrary(bool manual = false);
+    void setMpvController(relay::player::MpvController *mpv);
     Q_INVOKABLE void adjustUiScale(double delta);
     Q_INVOKABLE void resetUiScale();
     Q_INVOKABLE QString thumbnailSource(const QString &url,
@@ -119,6 +140,7 @@ signals:
     void homeAndHeroChanged();
     void selectedShowChanged();
     void toastChanged();
+    void heroBannerAccentChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -128,12 +150,26 @@ private:
     void clearSelectedShow();
     void clearLibraryState();
     void rebuildRandomCatalog();
+    void requestHeroAccentExtraction(const QString &url, bool applyIfActive);
+    void decodeHeroAccentFile(const QString &url, const QString &localPath, bool applyIfActive);
+    void cacheAndApplyHeroAccent(const QString &url, const QColor &color, bool applyIfActive);
+
+    struct HeroExtractorState;
+    std::shared_ptr<HeroExtractorState> heroExtractorState_;
+    QString activeHeroAccentUrl_;
+    QColor heroBannerAccent_;
+    bool hasHeroBannerAccent_ = false;
+    QHash<QString, QColor> heroAccentCache_;
+    QStringList heroAccentCacheOrder_;
+    QHash<quint64, QPair<QString, bool>> pendingHeroThumbRequests_;
+    QSet<QString> inFlightHeroExtractions_;
 
     relay::core::Config *config_ = nullptr;
     relay::core::AuthManager *auth_ = nullptr;
     relay::core::RelayClient *client_ = nullptr;
     relay::core::PlaybackCoordinator *playback_ = nullptr;
     relay::core::ThumbnailCache *thumbnailCache_ = nullptr;
+    QPointer<relay::player::MpvController> mpvController_;
 
     relay::core::ContinueWatchingModel continueWatchingModel_;
     relay::core::MovieListModel moviesModel_;

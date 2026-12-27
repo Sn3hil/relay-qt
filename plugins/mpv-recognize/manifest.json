@@ -1,0 +1,82 @@
+{
+  "id": "relay.builtin.recognize",
+  "name": "Song Recognition",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "type": "extension",
+  "author": "Relay Built-in",
+  "description": "Identify songs playing in the current video using SongRec or the AudD cloud API.",
+  "defaultEnabled": true,
+  "permissions": [
+    "player.read",
+    "storage",
+    "network",
+    "process",
+    "ui.osd"
+  ],
+  "settingsSchema": [
+    {
+      "key": "hotkey",
+      "type": "keybind",
+      "label": "Recognize Song Shortcut",
+      "default": "Ctrl+R"
+    },
+    {
+      "key": "backend",
+      "type": "select",
+      "label": "Recognition Backend",
+      "options": [
+        { "label": "SongRec (Local CLI / Shazam)", "value": "songrec" },
+        { "label": "AudD API (Cloud)", "value": "audd" }
+      ],
+      "default": "songrec"
+    },
+    {
+      "key": "auddApiKey",
+      "type": "secret",
+      "label": "AudD API Token",
+      "description": "Only required if Recognition Backend is set to AudD API.",
+      "placeholder": "Enter AudD API token",
+      "default": ""
+    },
+    {
+      "key": "clipSeconds",
+      "type": "int",
+      "label": "Audio Sample Duration (s)",
+      "min": 3,
+      "max": 20,
+      "step": 1,
+      "default": 6
+    },
+    {
+      "key": "timeoutSeconds",
+      "type": "int",
+      "label": "Timeout (s)",
+      "min": 5,
+      "max": 45,
+      "step": 1,
+      "default": 20
+    },
+    {
+      "key": "saveLog",
+      "type": "bool",
+      "label": "Save Recognized Song History",
+      "description": "Stores identified songs in recognized_songs.json inside plugin storage.",
+      "default": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "recognize_song",
+      "label": "Recognize Current Song",
+      "settingKey": "hotkey",
+      "defaultKeybind": "Ctrl+R"
+    }
+  ],
+  "ui": {
+    "osdOverlay": {
+      "qml": "ui/RecognizeOverlay.qml",
+      "slot": "topRight"
+    }
+  }
+}

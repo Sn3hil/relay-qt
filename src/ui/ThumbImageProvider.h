@@ -138,8 +138,10 @@ public:
         }
 
         const QSize scaled = src.size().scaled(outSize, Qt::KeepAspectRatioByExpanding);
+        // Preserve the top edge for landscape stills/covers so heads and titles are never cropped.
+        const double vBias = (outSize.width() > outSize.height()) ? 0.0 : 0.25;
         const QPointF topLeft((outSize.width() - scaled.width()) * 0.5,
-                              (outSize.height() - scaled.height()) * 0.5);
+                              (outSize.height() - scaled.height()) * vBias);
         painter.drawImage(QRectF(topLeft, scaled), src);
         painter.end();
         return canvas;

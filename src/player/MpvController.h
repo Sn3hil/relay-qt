@@ -1,11 +1,15 @@
 #pragma once
 
 #include "core/Config.h"
+#include "core/KeybindConflictDetector.h"
+#include "core/MpvConfigResolver.h"
 #include "core/PlayerBackend.h"
 
 #include <QList>
+#include <QPair>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -93,6 +97,7 @@ public:
     QStringList configWarnings() const { return configWarnings_; }
     QStringList loadedConfigFiles() const { return loadedConfigFiles_; }
     QVariantList effectiveConfigOptions() const { return effectiveConfigOptions_; }
+    const relay::core::MpvResolvedConfig &resolvedConfig() const { return resolvedConfig_; }
     QString aspectRatioLabel() const;
 
     Q_INVOKABLE void setVolume(double vol);
@@ -118,8 +123,9 @@ public:
     Q_INVOKABLE void setAudioDelay(double seconds);
     Q_INVOKABLE void setSubtitleDelay(double seconds);
     Q_INVOKABLE void setSubVisible(bool visible);
-    Q_INVOKABLE void addExternalSubtitle(const QString &filePath);
-    Q_INVOKABLE bool hasExplicitInputBinding(int qtKey, int qtModifiers, const QString &text = QString()) const;
+    Q_INVOKABLE void addExternalSubtitle(const QString &filePath,
+                                         const QString &title = QString(),
+                                         const QString &lang = QString());
     Q_INVOKABLE bool handleKeyInput(int qtKey, int qtModifiers, const QString &text = QString());
     Q_INVOKABLE void reloadConfig();
 
@@ -206,7 +212,7 @@ private:
 
     QStringList configWarnings_;
     QStringList loadedConfigFiles_;
-    QSet<QString> inputBindings_;
+    relay::core::MpvResolvedConfig resolvedConfig_;
     QVariantList effectiveConfigOptions_;
     int aspectPresetIndex_ = 0;
     relay::core::MpvConfigMode lastInitMode_ = relay::core::MpvConfigMode::Builtin;

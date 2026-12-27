@@ -1,6 +1,6 @@
 # Relay Qt Plugin & Theme Authoring Guide (`v1.0`)
 
-`relay-qt` supports zero-compile **Theme Plugins**, **QML/JS Extension Plugins**, and optional **JSON-RPC Sidecar Plugins**. Every plugin (including built-in plugins such as Syncplay) is toggleable in **Settings -> Plugins** and can declare its own settings UI.
+`relay-qt` supports zero-compile **Theme Plugins**, **QML/JS Extension Plugins**, and optional **JSON-RPC Sidecar Plugins**. Every plugin (including built-in plugins such as Syncplay, Thumbfast Seek Previews, SubDL Subtitles, and Song Recognition) is toggleable in **Settings -> Plugins** and can declare its own settings UI and rebindable player shortcuts.
 
 ---
 
@@ -34,7 +34,10 @@ Each plugin lives in its own directory containing a `manifest.json` and any refe
     "player.control",
     "player.screenshot",
     "storage",
-    "ui.playerSidebar"
+    "network",
+    "process",
+    "ui.playerSidebar",
+    "ui.osd"
   ],
   "settingsSchema": [
     {
@@ -71,6 +74,10 @@ Each plugin lives in its own directory containing a `manifest.json` and any refe
       "title": "Notes",
       "qml": "ui/Sidebar.qml",
       "width": 360
+    },
+    "osdOverlay": {
+      "qml": "ui/Overlay.qml",
+      "slot": "topRight"
     }
   },
   "entryQml": "main.qml"
@@ -89,15 +96,15 @@ Each plugin lives in its own directory containing a `manifest.json` and any refe
 
 Plugins only receive bridge capabilities they explicitly request in `manifest.json` (and users see requested permissions in Settings):
 
-- `player.read` — read `currentMedia`, `position`, `duration`, `paused`, and track metadata.
-- `player.control` — call `play()`, `pause()`, `togglePause()`, `seek()`, `seekRelative()`.
-- `player.screenshot` — call `captureScreenshot()` to render the current video frame to an image file.
-- `storage` — read/write JSON and assets inside the plugin's sandboxed data directory.
-- `storage.userDir` — read/write inside directories explicitly chosen by the user via a `directory` setting.
-- `network` — perform HTTP requests (`pluginApi.http`) or TCP/TLS connections for protocol plugins.
-- `process` — spawn an external binary/sidecar (required for `"sidecar"` plugins).
+- `player.read` — read playback state, `filename`, `year`, `tmdbId`, `title`, `position`, `duration`, and stream metadata.
+- `player.control` — call `play()`, `pause()`, `togglePause()`, `seek()`, `seekRelative()`, `setSpeed()`, and `addExternalSubtitle()`.
+- `player.screenshot` — call `captureScreenshot()` to render the current video frame to an image file inside plugin storage.
+- `storage` — read/write JSON, text, and binary/downloaded files inside the plugin's sandboxed data directory.
+- `storage.userDir` — read/write inside directories explicitly chosen by the user via a `"directory"` setting.
+- `network` — perform HTTP/HTTPS requests (`pluginApi.http`) or TCP/TLS connections for protocol plugins.
+- `process` — spawn local CLI tools via `pluginApi.process.run(...)` or launch `"sidecar"` executables.
 - `ui.playerSidebar` — mount a collapsible panel inside the player view.
-- `ui.osd` — mount custom overlay widgets or replace the player OSD (`osdQml`).
+- `ui.osd` — mount custom overlay widgets inside the player OSD or replace the player OSD (`osdQml`).
 
 ### Declarative `settingsSchema` Field Types
 
@@ -114,7 +121,7 @@ The Settings panel automatically renders themed controls for each entry in `sett
 | `"file"` | `filters`: `["*.conf", "*"]`, `default` | File picker |
 | `"directory"` | `default` | Folder picker |
 | `"color"` | `default` (`#RRGGBB` / `#AARRGGBB`) | Color input + swatch |
-| `"keybind"` | `default` (e.g. `"Ctrl+N"`) | Shortcut recorder |
+| `"keybind"` | `default` (e.g. `"Ctrl+N"`) | Shortcut recorder (automatically checked for conflicts in **Settings -> Keybinds**) |
 
 If a plugin needs richer UI than `settingsSchema`, provide `"settingsQml": "ui/Settings.qml"` in `manifest.json`. It receives `pluginApi` in its QML context.
 
@@ -213,42 +220,76 @@ A theme plugin can override any token from the default Figma-derived **Relay Noi
 If a theme plugin defines `"osdQml"`, `relay-qt` loads that QML `Item` over the `MpvItem` video surface with these injected properties:
 
 - `theme` — resolved active theme token object.
-- `player` — `MpvController` (`playing`, `paused`, `position`, `duration`, `volume`, `muted`, `buffering`, `title`, `subtitle`, `audioTracks`, `subtitleTracks`, `chapters`, `play()`, `pause()`, `togglePause()`, `seek(sec)`, `seekRelative(sec)`, `setVolume(v)`, `setAudioTrack(id)`, `setSubtitleTrack(id)`).
+- `player` — `MpvController` (`paused`, `position`, `duration`, `volume`, `muted`, `buffering`, `speed`, `audioTracks`, `subtitleTracks`, `chapters`, `play()`, `pause()`, `togglePause()`, `seek(sec)`, `seekRelative(sec)`, `setVolume(v)`, `setAudioTrack(id)`, `setSubtitleTrack(id)`).
 - `osdVisible` (bool) — whether user activity or pause should keep the OSD visible.
-- `nextEpisodeReady` (bool) / `nextEpisodeLabel` (string) / `triggerNextEpisode()` — Relay next-episode integration.
-- `sidebarPluginIds` / `toggleSidebar(pluginId)` — toggles plugin sidebars (such as Timestamp Notes).
-- `exitFullscreen()` / `toggleFullscreen()` / `closePlayer()` — window & navigation actions.
+- `modalOverlayActive` (bool) — whether an active OSD plugin modal currently captures keyboard focus.
+- `nextEpisodeReady` (bool) / `nextEpisodeLabel` (string) / `triggerNextEpisodeRequested()` — Relay next-episode integration.
+- `sidebars` / `activeSidebarId` / `toggleSidebarRequested(pluginId)` — toggles plugin sidebars (such as Timestamp Notes).
+- `toggleFullscreenRequested()` / `closePlayerRequested()` — window & navigation actions.
 
 ---
 
 ## 4. `PluginBridge` API Reference (QML / JS)
 
-Inside `entryQml`, `ui.playerSidebar.qml`, `ui.osdOverlay.qml`, or `settingsQml`, the `pluginApi` object provides:
+Inside `entryQml`, `ui.playerSidebar.qml`, `ui.osdOverlay.qml`, or `settingsQml`, `pluginApi` is injected with:
 
 ### `pluginApi.settings`
 - `get(key)` -> current value (or `default` from `settingsSchema`).
 - `set(key, value)` -> persists setting and emits `changed(key, value)`.
+- `all()` -> map of all non-secret settings + schema defaults.
 - Signal: `onChanged(key, value)`.
 
 ### `pluginApi.player` *(requires `player.read` / `player.control` / `player.screenshot`)*
-- Properties: `hasMedia`, `paused`, `position`, `duration`, `title`, `showTitle`, `seasonNumber`, `episodeNumber`, `episodeTitle`, `mediaType`, `streamUrl`, `accountId`, `torrentId`, `fileId`.
-- Methods: `play()`, `pause()`, `togglePause()`, `seek(seconds)`, `seekRelative(deltaSeconds)`.
-- `captureScreenshot(relativePath, includeSubtitles)` -> synchronous or callback/result `{ ok: bool, path: string, fileUrl: string, error: string }`.
-- Signals: `mediaLoaded()`, `positionChanged(pos)`, `pausedChanged(paused)`, `ended()`.
+- Properties (`player.read`): `hasMedia`, `paused`, `buffering`, `position`, `duration`, `speed`, `title`, `filename`, `year`, `tmdbId`, `showTitle`, `seasonNumber`, `episodeNumber`, `episodeTitle`, `mediaType` (`"movie" | "tv" | "other"`), `streamUrl`, `accountId`, `torrentId`, `fileId`.
+- Methods (`player.control`): `play()`, `pause()`, `togglePause()`, `seek(seconds)`, `seekRelative(deltaSeconds)`, `setSpeed(speed)`, `addExternalSubtitle(pathOrRelativePath, title?, lang?)` -> `{ ok, path, error }`.
+  - `addExternalSubtitle(...)` accepts either a relative path inside plugin storage or an absolute path / `file://` URL strictly contained inside plugin storage (or an authorized `storage.userDir`).
+- Method (`player.screenshot`): `captureScreenshot(relativePath, includeSubtitles)` -> `{ ok, path, fileUrl, error }`.
+- Signals: `stateChanged()`, `mediaLoaded()`, `positionChanged(pos)`, `pausedChanged(paused)`, `bufferingChanged(buffering)`, `durationChanged(duration)`, `speedChanged(speed)`, `seekStarted()`, `playbackRestarted()`, `ended()`.
 
 ### `pluginApi.actions`
-- `onTriggered(actionId, callback)` — fires when the user presses the keybind configured for `actionId` during playback.
+- Signal: `onTriggered(actionId)` — fires when the user presses a configured action keybind during playback.
 
 ### `pluginApi.storage` *(requires `storage`; `storage.userDir` for user-configured directories)*
 - `readJson(relativePath, baseDirSettingKey?)` -> parsed JS value or `null`.
-- `writeJson(relativePath, value, baseDirSettingKey?)` -> `bool`.
+- `writeJson(relativePath, value, baseDirSettingKey?)` -> `bool` (atomic via `QSaveFile`).
+- `readText(relativePath, baseDirSettingKey?)` -> UTF-8 string (empty if missing).
+- `writeText(relativePath, text, baseDirSettingKey?, append?)` -> `bool` (atomic unless `append` is `true`).
+- `remove(relativePath, baseDirSettingKey?)` -> `bool` (removes a file inside storage).
 - `exists(relativePath, baseDirSettingKey?)` -> `bool`.
+- `listFiles(relativeDir?, baseDirSettingKey?)` -> `string[]`.
+- `resolveFilePath(relativePath, baseDirSettingKey?)` -> contained local filesystem path (or empty string if invalid).
 - `resolveFileUrl(relativePath, baseDirSettingKey?)` -> `file://...` URL safe for QML `Image`.
-- Path traversal (`..`) outside the plugin's sandboxed data dir or user-chosen directory is always rejected.
+- Path traversal (`..`), absolute escapes, and symlink escapes outside the plugin's sandboxed data directory (`~/.local/share/relay-qt/plugin-data/<plugin-id>/`) or user-selected directory setting are always rejected.
 
 ### `pluginApi.ui`
 - `showToast(message, level)` (`"info" | "warning" | "error"`).
 - `openSidebar()` / `closeSidebar()` / `toggleSidebar()`.
 
-### `pluginApi.http` *(requires `network`)*
-- `request({ method, url, headers, body }, callback)` -> `{ status, headers, body, error }`.
+### `pluginApi.http` *(requires `network`; `storage` for file operations)*
+- `request({ method, url, headers, timeoutMs, body, multipartFields, multipartFiles }, callback)`:
+  - Calls `callback(error, bodyText, status)`.
+  - Supports HTTP/HTTPS redirects (up to 5 hops, blocking HTTPS->HTTP downgrades).
+  - Supports `multipartFields` (`{ key: value }`) and `multipartFiles` (`[{ name, path, baseDirSettingKey?, filename?, mimeType? }]`) via `multipart/form-data`, validating every uploaded file path inside plugin storage.
+- `downloadToFile({ url, headers, timeoutMs, maxBytes, baseDirSettingKey }, relativePath, callback)`:
+  - Requires both `network` and `storage`. Max download size defaults to 25 MiB.
+  - Only writes atomically on HTTP 2xx non-empty responses.
+  - Calls `callback({ ok, status, bytes, path, fileUrl, headerHex, bodyPreview, error })`.
+
+### `pluginApi.process` *(requires `process`)*
+- `run(program, args, options?, callback)` -> integer `jobId` (`-1` if denied/invalid):
+  - Executes `program` directly without invoking a shell (`program` must be an executable on `PATH` or contained inside the plugin's directory).
+  - `options`: `{ timeoutMs?: number (500..60000, default 15000), workingDir?: string, baseDirSettingKey?: string }`.
+  - Calls `callback({ ok, exitCode, timedOut, canceled, stdout, stderr, error })`.
+- `cancel(jobId)` -> `bool` — terminates an active job and triggers its callback with `{ ok: false, canceled: true }`.
+- All active jobs are automatically killed if the plugin is disabled or Relay exits.
+
+---
+
+## 5. `ui.osdOverlay` Interaction Contracts
+
+Overlay QML items loaded inside the player (`"permissions": ["ui.osd"]`) receive `pluginApi` and `theme`, and may declare any of these optional properties/signals:
+
+- **Seekbar hover preview (`slot: "seekPreview"`):**
+  Declaring `property var seekHover: ({ active: false, ratio: 0, seconds: 0, anchorX: 0, anchorY: 0, osdWidth: 0, osdHeight: 0 })` causes the player to keep `seekHover` live-updated whenever the pointer hovers over the seekbar track and the HUD is visible.
+- **Modal keyboard & focus capture:**
+  Declaring `property bool capturesKeys: false` lets an overlay signal to `PlayerView` that a modal prompt/picker is open: while `capturesKeys === true`, player shortcuts and HUD popups step aside, and `Escape` or outside clicks call `function closeModal()` on the overlay if defined (or reset `capturesKeys = false`). Always emit `signal releaseFocusRequested()` when closing focus-grabbing inputs so keyboard control returns cleanly to the player.

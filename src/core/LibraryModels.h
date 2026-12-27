@@ -148,6 +148,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setShowDetails(const TvShowDetails &details);
+    const TvShowDetails &showDetails() const { return details_; }
     QList<int> availableSeasons() const;
     int activeSeason() const { return activeSeason_; }
     void setActiveSeason(int seasonNumber);
@@ -198,6 +199,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setItems(const QList<ContinueWatchingItem> &items);
+    const QList<ContinueWatchingItem> &items() const { return items_; }
 
 signals:
     void countChanged();

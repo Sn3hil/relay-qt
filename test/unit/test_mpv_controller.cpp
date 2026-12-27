@@ -5,7 +5,6 @@
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
-#include <QTimer>
 #include <QtTest/QtTest>
 
 #include <mpv/client.h>
@@ -81,10 +80,10 @@ private slots:
         QVERIFY(osdBar != nullptr);
         QCOMPARE(QString::fromUtf8(osdBar), QStringLiteral("no"));
         mpv_free(osdBar);
-        char *osdStyle = mpv_get_property_string(controller.handle(), "osd-border-style");
-        QVERIFY(osdStyle != nullptr);
-        QCOMPARE(QString::fromUtf8(osdStyle), QStringLiteral("background-box"));
-        mpv_free(osdStyle);
+        char *osdLevel = mpv_get_property_string(controller.handle(), "osd-level");
+        QVERIFY(osdLevel != nullptr);
+        QCOMPARE(QString::fromUtf8(osdLevel), QStringLiteral("0"));
+        mpv_free(osdLevel);
 
         QCOMPARE(controller.aspectRatioLabel(), QStringLiteral("Auto"));
         controller.cycleAspectRatio();
@@ -96,7 +95,7 @@ private slots:
         QTRY_COMPARE(controller.volume(), 88.0);
     }
 
-    void loadsSystemMpvDirWithInputConfAndLuaScriptsSafely() {
+    void systemMpvDirLoadsOnlyMpvConfAndDisablesLuaScripts() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
 
@@ -107,13 +106,8 @@ private slots:
 
         QFile conf(mpvDir + QStringLiteral("/mpv.conf"));
         QVERIFY(conf.open(QIODevice::WriteOnly | QIODevice::Text));
-        conf.write("vo=gpu\nosc=yes\nosd-border-style=outline-and-shadow\nscript-opts=test_plugin-override_me=from_mpv_conf\n");
+        conf.write("vo=gpu\nosc=yes\nload-scripts=yes\nspeed=1.25\n");
         conf.close();
-
-        QFile scriptOptConf(mpvDir + QStringLiteral("/script-opts/test_plugin.conf"));
-        QVERIFY(scriptOptConf.open(QIODevice::WriteOnly | QIODevice::Text));
-        scriptOptConf.write("greeting=hello,world\noverride_me=from_file\n");
-        scriptOptConf.close();
 
         QFile inputConf(mpvDir + QStringLiteral("/input.conf"));
         QVERIFY(inputConf.open(QIODevice::WriteOnly | QIODevice::Text));
@@ -122,13 +116,7 @@ private slots:
 
         QFile luaScript(mpvDir + QStringLiteral("/scripts/test_plugin.lua"));
         QVERIFY(luaScript.open(QIODevice::WriteOnly | QIODevice::Text));
-        luaScript.write(
-            "local options = require('mp.options')\n"
-            "local cfg = { greeting = 'unset', override_me = 'unset' }\n"
-            "options.read_options(cfg, 'test_plugin')\n"
-            "mp.set_property('user-data/relay-script-opts', cfg.greeting .. '|' .. cfg.override_me)\n"
-            "mp.add_key_binding('Ctrl+y', 'set_half_speed', function() mp.set_property_number('speed', 0.5) end)\n"
-            "mp.set_property('user-data/relay-lua-loaded', 'yes')\n");
+        luaScript.write("mp.set_property('user-data/relay-lua-loaded', 'yes')\n");
         luaScript.close();
 
         const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
@@ -140,62 +128,28 @@ private slots:
         MpvController controller(&cfg);
         QVERIFY(controller.handle() != nullptr);
 
-        // Wait for async Lua VM initialization before sending script keybinding
-        QTRY_COMPARE_WITH_TIMEOUT(([&]() {
-            char *v = mpv_get_property_string(controller.handle(), "user-data/relay-lua-loaded");
-            const QString s = v ? QString::fromUtf8(v) : QString();
-            if (v) mpv_free(v);
-            return s;
-        })(), QStringLiteral("\"yes\""), 5000);
+        QTRY_COMPARE(controller.speed(), 1.25);
 
-        // vo=libmpv remains enforced even with mpv.conf having vo=gpu
         char *voVal = mpv_get_property_string(controller.handle(), "vo");
         QVERIFY(voVal != nullptr);
         QCOMPARE(QString::fromUtf8(voVal), QStringLiteral("libmpv"));
         mpv_free(voVal);
 
-        // SystemMpvDir mode leaves OSD level & styling for custom Lua UI instead of suppressing them
         char *osdLvl = mpv_get_property_string(controller.handle(), "osd-level");
         QVERIFY(osdLvl != nullptr);
-        QCOMPARE(QString::fromUtf8(osdLvl), QStringLiteral("1"));
+        QCOMPARE(QString::fromUtf8(osdLvl), QStringLiteral("0"));
         mpv_free(osdLvl);
 
-        controller.applyOsdTheme(QStringLiteral("Manrope"),
-                                 QStringLiteral("#FFFFFF"),
-                                 QStringLiteral("#E8141416"),
-                                 14, 20, 98, 2.0);
-        char *osdStyle = mpv_get_property_string(controller.handle(), "osd-border-style");
-        QVERIFY(osdStyle != nullptr);
-        QCOMPARE(QString::fromUtf8(osdStyle), QStringLiteral("outline-and-shadow"));
-        mpv_free(osdStyle);
+        QCOMPARE(controller.loadedConfigFiles(), QStringList{mpvDir + QStringLiteral("/mpv.conf")});
 
-        QVERIFY(controller.loadedConfigFiles().contains(mpvDir + QStringLiteral("/input.conf")));
-        QVERIFY(controller.loadedConfigFiles().contains(mpvDir + QStringLiteral("/scripts/test_plugin.lua")));
-        QVERIFY(controller.loadedConfigFiles().contains(mpvDir + QStringLiteral("/script-opts/test_plugin.conf")));
+        // Wait briefly to confirm Lua scripts were never loaded.
+        QTest::qWait(300);
+        char *luaLoaded = mpv_get_property_string(controller.handle(), "user-data/relay-lua-loaded");
+        QVERIFY(luaLoaded == nullptr);
 
-        char *soVal = mpv_get_property_string(controller.handle(), "user-data/relay-script-opts");
-        QVERIFY(soVal != nullptr);
-        QCOMPARE(QString::fromUtf8(soVal), QStringLiteral("\"hello,world|from_mpv_conf\""));
-        mpv_free(soVal);
-
-        QVERIFY(controller.hasExplicitInputBinding(Qt::Key_T, Qt::ControlModifier));
-        QVERIFY(controller.handleKeyInput(Qt::Key_T, Qt::ControlModifier));
-        QTRY_COMPARE(controller.speed(), 1.75);
-
-        QVERIFY(controller.handleKeyInput(Qt::Key_Y, Qt::ControlModifier));
-        QTRY_COMPARE(controller.speed(), 0.5);
-
-#ifdef Q_OS_MACOS
-        // Physical Control on macOS arrives as Qt::MetaModifier.
-        QVERIFY(controller.hasExplicitInputBinding(Qt::Key_T, Qt::MetaModifier));
-        QVERIFY(controller.handleKeyInput(Qt::Key_T, Qt::MetaModifier));
-        QTRY_COMPARE(controller.speed(), 1.75);
-        QVERIFY(controller.handleKeyInput(Qt::Key_Y, Qt::MetaModifier));
-        QTRY_COMPARE(controller.speed(), 0.5);
-#endif
-
-        // Unbound 'q' must not trigger built-in mpv quit
+        // Built-in quit bindings must remain blocked even when handleKeyInput is called.
         QVERIFY(!controller.handleKeyInput(Qt::Key_Q, Qt::NoModifier, QStringLiteral("q")));
+        QVERIFY(!controller.handleKeyInput(Qt::Key_Escape, Qt::NoModifier));
 
         if (oldXdg.isEmpty()) {
             qunsetenv("XDG_CONFIG_HOME");

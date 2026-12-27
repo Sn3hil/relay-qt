@@ -8,6 +8,8 @@ Item {
     required property var theme
     required property var appController
     property bool macTitlebarOverlay: false
+    readonly property real backdropHeight: Math.max(
+        460, Math.min(Math.round(root.width * 9 / 16), Math.max(root.height * 0.72, 540), 680))
 
     property int selectedEpisodeIndex: -1
     property bool seasonMenuOpen: false
@@ -21,6 +23,7 @@ Item {
             root.selectedEpisodeIndex = -1;
             root.seasonMenuOpen = false;
             episodeCarousel.contentX = 0;
+            scroller.contentY = 0;
         }
     }
 
@@ -95,15 +98,16 @@ Item {
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(430, Math.min(550, theme.sp(520)))
+                Layout.preferredHeight: root.backdropHeight
 
                 Image {
                     id: backdropRaw
                     anchors.fill: parent
                     source: appController.thumbnailSource(appController.selectedShowBackdropUrl || appController.selectedShowPosterUrl)
                     fillMode: Image.PreserveAspectCrop
+                    verticalAlignment: Image.AlignTop
                     asynchronous: true
-                    sourceSize: Qt.size(1280, 720)
+                    sourceSize: Qt.size(1920, 1080)
                     visible: false
                 }
 
@@ -265,10 +269,10 @@ Item {
 
                     Rectangle {
                         Layout.preferredWidth: root.activeEpisode
-                                               ? (root.width < 820 ? theme.sp(240) : theme.sp(460))
+                                               ? (root.width < 820 ? theme.sp(260) : theme.sp(460))
                                                : (root.width < 820 ? theme.sp(168) : theme.sp(258))
                         Layout.preferredHeight: root.activeEpisode
-                                                ? (root.width < 820 ? theme.sp(165) : theme.sp(316))
+                                                ? (root.width < 820 ? theme.sp(146) : theme.sp(260))
                                                 : (root.width < 820 ? theme.sp(252) : theme.sp(387))
                         radius: 22
                         color: theme.surfaceElevated
@@ -291,13 +295,14 @@ Item {
                         RoundedImage {
                             anchors.fill: parent
                             radius: 22
+                            verticalAlignment: root.activeEpisode ? Image.AlignTop : Image.AlignVCenter
                             source: appController.thumbnailSource(
                                 root.activeEpisode
                                 ? (root.activeEpisode.stillUrl || appController.selectedShowBackdropUrl || appController.selectedShowPosterUrl)
                                 : appController.selectedShowPosterUrl,
                                 22,
                                 root.activeEpisode ? 460 : 258,
-                                root.activeEpisode ? 316 : 387)
+                                root.activeEpisode ? 260 : 387)
                         }
                     }
 
@@ -556,6 +561,7 @@ Item {
                                     epDel.stillUrl.length > 0 ? epDel.stillUrl : appController.selectedShowBackdropUrl,
                                     theme.radiusCard, 300, 166)
                                 fillMode: Image.PreserveAspectCrop
+                                verticalAlignment: Image.AlignTop
                                 asynchronous: true
                                 opacity: status === Image.Ready
                                          ? (epCardHover.containsMouse || epDel.isSelected ? 0.94 : 0.74)

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 import "../components"
 
@@ -8,6 +9,7 @@ Item {
     required property var appController
     property string mode: "movies"
     property int heroIndex: 0
+    property bool navScrolled: false
 
     property var homeHeroItem: null
     property var moviesHeroItem: null
@@ -15,13 +17,19 @@ Item {
 
     readonly property int hPad: root.width < 680 ? 20 : theme.sp(39)
     readonly property int colGap: root.width < 680 ? 14 : theme.sp(22)
-    readonly property real heroHeight: Math.max(400, Math.min(540, root.height * 0.60))
+    readonly property real heroHeight: Math.max(
+        440, Math.min(Math.round(root.width * 9 / 16), Math.max(root.height * 0.68, 540), 640))
     readonly property real rowCardW: Math.round(178 * theme.uiScale)
     readonly property real rowCardH: Math.round(267 * theme.uiScale)
     readonly property int rowCardHoverPad: Math.max(8, Math.ceil(rowCardH * 0.025))
 
     readonly property bool moviesFiltered: appController.moviesModel.searchQuery.length > 0
     readonly property bool showsFiltered: appController.tvShowsModel.searchQuery.length > 0
+    readonly property bool showingHero: root.featuredSlides.length > 0 &&
+        ((root.mode === "home") ||
+         (root.mode === "movies" && !root.moviesFiltered) ||
+         (root.mode === "shows" && !root.showsFiltered))
+    readonly property real navThreshold: Math.max(80, (root.heroHeight - 80) * 0.5)
 
     signal openMovie(string groupKey)
     signal openShow(string showTitle, string startYear)
@@ -35,10 +43,77 @@ Item {
         return appController.heroHome || [];
     }
 
+    readonly property string activeHeroImageUrl: {
+        if (!root.showingHero || root.featuredSlides.length === 0) return "";
+        var idx = Math.min(root.heroIndex, root.featuredSlides.length - 1);
+        var s = root.featuredSlides[idx];
+        return s ? (s.backdropUrl || s.posterUrl || "") : "";
+    }
+
+    function preloadNextHeroColor() {
+        if (!root.showingHero || root.featuredSlides.length <= 1) return;
+        var nextIdx = (root.heroIndex + 1) % root.featuredSlides.length;
+        var nextSlide = root.featuredSlides[nextIdx];
+        if (nextSlide) {
+            var url = nextSlide.backdropUrl || nextSlide.posterUrl || "";
+            if (url.length > 0) appController.preloadHeroBannerAccentUrl(url);
+        }
+    }
+
+    onHeroIndexChanged: preloadNextHeroColor()
+
+    function currentScrollOffset() {
+        if (root.mode === "home") return Math.max(0, homeScrollView.contentY);
+        if (root.mode === "movies") return Math.max(0, moviesGrid.contentY - moviesGrid.originY);
+        if (root.mode === "shows") return Math.max(0, showsGrid.contentY - showsGrid.originY);
+        return 0;
+    }
+
+    function syncNavScrolled(force) {
+        if (!root.showingHero) {
+            if (!root.navScrolled) root.navScrolled = true;
+            return;
+        }
+        var top = currentScrollOffset();
+        var threshold = root.navThreshold;
+        if (force) {
+            root.navScrolled = (top >= threshold);
+            return;
+        }
+        if (!root.navScrolled && top >= threshold) {
+            root.navScrolled = true;
+        } else if (root.navScrolled && top < Math.max(0, threshold - 24)) {
+            root.navScrolled = false;
+        }
+    }
+
+    function resetScrollToTop() {
+        homeScrollView.stayAtTop = true;
+        moviesGrid.stayAtTop = true;
+        showsGrid.stayAtTop = true;
+        syncNavScrolled(true);
+        Qt.callLater(function() {
+            homeScrollView.snapHomeToTop();
+            moviesGrid.snapToTopIfPinned();
+            showsGrid.snapToTopIfPinned();
+            syncNavScrolled(true);
+        });
+    }
+
     onModeChanged: {
         heroIndex = 0;
+        resetScrollToTop();
     }
-    onFeaturedSlidesChanged: if (heroIndex >= featuredSlides.length) heroIndex = 0
+    onShowingHeroChanged: Qt.callLater(function() { syncNavScrolled(true); })
+    onFeaturedSlidesChanged: {
+        if (heroIndex >= featuredSlides.length) heroIndex = 0;
+        Qt.callLater(function() {
+            homeScrollView.snapHomeToTop();
+            moviesGrid.snapToTopIfPinned();
+            showsGrid.snapToTopIfPinned();
+            syncNavScrolled(true);
+        });
+    }
 
     function ensureVisibleInHome(item) {
         if (!item) return;
@@ -128,26 +203,40 @@ Item {
     }
 
     function focusPrimary(preferGrid) {
+        if (!preferGrid) {
+            resetScrollToTop();
+        }
         if (root.mode === "home") {
             if (!preferGrid && homeHeroItem && root.featuredSlides.length > 0) {
-                homeScrollView.contentY = 0;
                 homeHeroItem.focusCta();
-            } else if (!focusHomeRows()) {
+            } else if (preferGrid || (!appController.loadingLibrary && root.featuredSlides.length === 0)) {
+                if (!focusHomeRows()) root.moveFocusToTopNav();
+            } else {
                 root.moveFocusToTopNav();
             }
         } else if (root.mode === "movies") {
-            if (!preferGrid && !root.moviesFiltered && moviesHeroItem && root.featuredSlides.length > 0) {
+            if (!preferGrid && !root.moviesFiltered) {
                 if (moviesGrid.count > 0) moviesGrid.currentIndex = 0;
-                moviesGrid.positionViewAtBeginning();
-                moviesHeroItem.focusCta();
+                if (moviesHeroItem && root.featuredSlides.length > 0) {
+                    moviesHeroItem.focusCta();
+                } else if (!appController.loadingLibrary && root.featuredSlides.length === 0) {
+                    if (!focusGridCards(moviesGrid, false)) root.moveFocusToTopNav();
+                } else {
+                    root.moveFocusToTopNav();
+                }
             } else if (!focusGridCards(moviesGrid, false)) {
                 root.moveFocusToTopNav();
             }
         } else if (root.mode === "shows") {
-            if (!preferGrid && !root.showsFiltered && showsHeroItem && root.featuredSlides.length > 0) {
+            if (!preferGrid && !root.showsFiltered) {
                 if (showsGrid.count > 0) showsGrid.currentIndex = 0;
-                showsGrid.positionViewAtBeginning();
-                showsHeroItem.focusCta();
+                if (showsHeroItem && root.featuredSlides.length > 0) {
+                    showsHeroItem.focusCta();
+                } else if (!appController.loadingLibrary && root.featuredSlides.length === 0) {
+                    if (!focusGridCards(showsGrid, false)) root.moveFocusToTopNav();
+                } else {
+                    root.moveFocusToTopNav();
+                }
             } else if (!focusGridCards(showsGrid, false)) {
                 root.moveFocusToTopNav();
             }
@@ -216,6 +305,8 @@ Item {
                 color: theme.bgCanvas
             }
 
+            readonly property bool hasBackdrop: Boolean(heroContainer.activeSlide && heroContainer.activeSlide.backdropUrl)
+
             Image {
                 id: heroBackdrop
                 anchors.fill: parent
@@ -223,9 +314,11 @@ Item {
                         ? appController.thumbnailSource(heroContainer.activeSlide.backdropUrl || heroContainer.activeSlide.posterUrl || "")
                         : ""
                 fillMode: Image.PreserveAspectCrop
+                verticalAlignment: Image.AlignTop
                 asynchronous: true
                 cache: true
-                sourceSize: Qt.size(1280, 720)
+                sourceSize: Qt.size(1920, 1080)
+                visible: heroContainer.hasBackdrop
                 opacity: status === Image.Ready ? 1.0 : 0.0
                 Behavior on opacity {
                     NumberAnimation {
@@ -236,11 +329,23 @@ Item {
                 }
             }
 
+            MultiEffect {
+                anchors.fill: heroBackdrop
+                source: heroBackdrop
+                blurEnabled: true
+                blurMax: 32
+                blur: 0.45
+                autoPaddingEnabled: false
+                visible: !heroContainer.hasBackdrop && heroBackdrop.status === Image.Ready
+                opacity: 0.65
+            }
+
             Rectangle {
                 anchors.fill: parent
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: "#4D000000" }
-                    GradientStop { position: 0.55; color: "#66000000" }
+                    GradientStop { position: 0.0; color: "#66000000" }
+                    GradientStop { position: 0.22; color: "#1F000000" }
+                    GradientStop { position: 0.58; color: "#5C000000" }
                     GradientStop { position: 1.0; color: theme.bgCanvas }
                 }
             }
@@ -300,7 +405,7 @@ Item {
                         implicitHeight: Math.max(38, theme.sp(42))
                         radius: implicitHeight / 2
                         color: playHeroHover.containsMouse ? "#E8E8EE" : theme.primaryCtaBg
-                        border.color: heroPlayBtn.activeFocus ? "#FFFFFF" : "transparent"
+                        border.color: heroPlayBtn.activeFocus ? theme.selectionRing : "transparent"
                         border.width: heroPlayBtn.activeFocus ? 2 : 0
                         scale: playHeroHover.pressed ? 0.96 : (heroPlayBtn.activeFocus ? 1.03 : 1.0)
                         activeFocusOnTab: true
@@ -311,7 +416,7 @@ Item {
                             anchors.margins: -3
                             radius: parent.radius + 3
                             color: "transparent"
-                            border.color: "#FFFFFF"
+                            border.color: theme.selectionRing
                             border.width: 2
                         }
 
@@ -400,7 +505,7 @@ Item {
                         width: index === root.heroIndex ? 12 : 9
                         height: 9
                         radius: 4.5
-                        color: "#FFFFFF"
+                        color: index === root.heroIndex ? theme.selectionRing : "#FFFFFF"
                         opacity: index === root.heroIndex ? 1.0 : 0.35
 
                         Behavior on width {
@@ -427,12 +532,32 @@ Item {
     Flickable {
         id: homeScrollView
         readonly property bool shown: root.mode === "home"
+        property bool stayAtTop: true
+        property bool _snappingToTop: false
         anchors.fill: parent
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
         contentWidth: width
         contentHeight: homeCol.implicitHeight + 60
         boundsBehavior: Flickable.StopAtBounds
+
+        function snapHomeToTop() {
+            if (stayAtTop && !dragging && !moving) {
+                _snappingToTop = true;
+                contentY = 0;
+                _snappingToTop = false;
+            }
+        }
+
+        Component.onCompleted: Qt.callLater(snapHomeToTop)
+        onHeightChanged: Qt.callLater(snapHomeToTop)
+        onContentHeightChanged: Qt.callLater(snapHomeToTop)
+        onContentYChanged: {
+            if (!_snappingToTop && (dragging || moving)) {
+                stayAtTop = (contentY <= 8.0);
+            }
+            if (root.mode === "home") root.syncNavScrolled(false);
+        }
 
         Behavior on opacity {
             NumberAnimation {
@@ -453,7 +578,10 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: root.heroHeight
                 sourceComponent: heroSlideComponent
-                onLoaded: root.homeHeroItem = item
+                onLoaded: {
+                    root.homeHeroItem = item;
+                    Qt.callLater(homeScrollView.snapHomeToTop);
+                }
             }
 
             Item {
@@ -841,6 +969,7 @@ Item {
         id: moviesGrid
         readonly property bool shown: root.mode === "movies"
         property bool stayAtTop: true
+        property bool _snappingToTop: false
         property real _lastOriginY: 0
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
@@ -858,7 +987,9 @@ Item {
 
         function snapToTopIfPinned() {
             if (stayAtTop && !dragging && !moving) {
+                _snappingToTop = true;
                 positionViewAtBeginning();
+                _snappingToTop = false;
             }
             _lastOriginY = originY;
         }
@@ -867,17 +998,20 @@ Item {
             _lastOriginY = originY;
             Qt.callLater(snapToTopIfPinned);
         }
+        onCountChanged: Qt.callLater(snapToTopIfPinned)
         onOriginYChanged: {
             if (stayAtTop && !dragging && !moving) {
                 Qt.callLater(snapToTopIfPinned);
             } else {
                 _lastOriginY = originY;
             }
+            if (root.mode === "movies") root.syncNavScrolled(false);
         }
         onContentYChanged: {
-            if (Math.abs(originY - _lastOriginY) < 1.0) {
-                stayAtTop = (contentY <= originY + 4.0);
+            if (!_snappingToTop && (dragging || moving) && Math.abs(originY - _lastOriginY) < 1.0) {
+                stayAtTop = (contentY <= originY + 8.0);
             }
+            if (root.mode === "movies") root.syncNavScrolled(false);
         }
         onHeightChanged: Qt.callLater(snapToTopIfPinned)
 
@@ -932,7 +1066,10 @@ Item {
                         height: parent.height
                         active: root.mode === "movies" && root.featuredSlides.length > 0 && !root.moviesFiltered
                         sourceComponent: heroSlideComponent
-                        onLoaded: root.moviesHeroItem = item
+                        onLoaded: {
+                            root.moviesHeroItem = item;
+                            Qt.callLater(moviesGrid.snapToTopIfPinned);
+                        }
                     }
                 }
 
@@ -1005,6 +1142,7 @@ Item {
         id: showsGrid
         readonly property bool shown: root.mode === "shows"
         property bool stayAtTop: true
+        property bool _snappingToTop: false
         property real _lastOriginY: 0
         opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
@@ -1022,7 +1160,9 @@ Item {
 
         function snapToTopIfPinned() {
             if (stayAtTop && !dragging && !moving) {
+                _snappingToTop = true;
                 positionViewAtBeginning();
+                _snappingToTop = false;
             }
             _lastOriginY = originY;
         }
@@ -1031,17 +1171,20 @@ Item {
             _lastOriginY = originY;
             Qt.callLater(snapToTopIfPinned);
         }
+        onCountChanged: Qt.callLater(snapToTopIfPinned)
         onOriginYChanged: {
             if (stayAtTop && !dragging && !moving) {
                 Qt.callLater(snapToTopIfPinned);
             } else {
                 _lastOriginY = originY;
             }
+            if (root.mode === "shows") root.syncNavScrolled(false);
         }
         onContentYChanged: {
-            if (Math.abs(originY - _lastOriginY) < 1.0) {
-                stayAtTop = (contentY <= originY + 4.0);
+            if (!_snappingToTop && (dragging || moving) && Math.abs(originY - _lastOriginY) < 1.0) {
+                stayAtTop = (contentY <= originY + 8.0);
             }
+            if (root.mode === "shows") root.syncNavScrolled(false);
         }
         onHeightChanged: Qt.callLater(snapToTopIfPinned)
 
@@ -1096,7 +1239,10 @@ Item {
                         height: parent.height
                         active: root.mode === "shows" && root.featuredSlides.length > 0 && !root.showsFiltered
                         sourceComponent: heroSlideComponent
-                        onLoaded: root.showsHeroItem = item
+                        onLoaded: {
+                            root.showsHeroItem = item;
+                            Qt.callLater(showsGrid.snapToTopIfPinned);
+                        }
                     }
                 }
 

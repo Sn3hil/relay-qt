@@ -151,6 +151,15 @@ Item {
     }
 
     Connections {
+        target: pluginApi ? pluginApi.actions : null
+        function onTriggered(actionId) {
+            if (actionId === "open_quick_chat") {
+                root.openQuickChat();
+            }
+        }
+    }
+
+    Connections {
         target: pluginApi ? pluginApi.settings : null
         function onChanged(key) {
             if (key === "fontSize" || key === "chatOverlayEnabled") {

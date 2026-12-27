@@ -3,6 +3,7 @@ import QtQuick
 QtObject {
     property var themeManager: null
     property var appConfig: null
+    property var appController: null
 
     function tok(key, fallback) {
         if (themeManager && themeManager.tokens && themeManager.tokens[key] !== undefined) {
@@ -13,6 +14,20 @@ QtObject {
 
     readonly property real uiScale: appConfig ? appConfig.uiScale : 1.0
     function sp(px) { return Math.max(1, Math.round(px * uiScale)); }
+
+    readonly property bool dynamicHeroColorEnabled: Boolean(appConfig ? appConfig.dynamicBannerColors : true)
+    readonly property bool usingHeroAccent: dynamicHeroColorEnabled && Boolean(appController && appController.hasHeroBannerAccent)
+    readonly property color defaultSelectorBorder: tok("cardSelectedBorder", tok("accent", "#FFFFFF"))
+    readonly property color targetSelectionRing: (usingHeroAccent && appController)
+                                               ? appController.heroBannerAccent
+                                               : defaultSelectorBorder
+    property color selectionRing: targetSelectionRing
+    Behavior on selectionRing {
+        ColorAnimation {
+            duration: 420
+            easing.type: Easing.OutCubic
+        }
+    }
 
     readonly property int animFast: 150
     readonly property int animMedium: 220

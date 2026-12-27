@@ -328,6 +328,7 @@ void PlaybackCoordinator::loadNextEpisodeData(const NextEpisodeInfo &next) {
     currentRequest_.accountId = next.accountId;
     currentRequest_.torrentId = next.torrentId;
     currentRequest_.fileId = next.fileId;
+    currentRequest_.filename = next.filename;
     currentRequest_.seasonNumber = next.seasonNumber;
     currentRequest_.episodeNumber = next.episodeNumber;
     currentRequest_.episodeTitle = next.episodeTitle;

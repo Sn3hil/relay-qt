@@ -113,8 +113,8 @@ Item {
         height: width
         radius: width / 2
         color: leftHover.containsMouse ? "#EB202026" : "#C4141416"
-        border.color: leftHover.containsMouse ? "#99FFFFFF" : "#40FFFFFF"
-        border.width: 1
+        border.color: leftHover.containsMouse ? theme.selectionRing : "#40FFFFFF"
+        border.width: leftHover.containsMouse ? 1.5 : 1
         opacity: root.canScrollLeft ? 1.0 : 0.0
         visible: opacity > 0.01
         scale: leftHover.pressed ? 0.90 : (leftHover.containsMouse ? 1.06 : 1.0)
@@ -162,8 +162,8 @@ Item {
         height: width
         radius: width / 2
         color: rightHover.containsMouse ? "#EB202026" : "#C4141416"
-        border.color: rightHover.containsMouse ? "#99FFFFFF" : "#40FFFFFF"
-        border.width: 1
+        border.color: rightHover.containsMouse ? theme.selectionRing : "#40FFFFFF"
+        border.width: rightHover.containsMouse ? 1.5 : 1
         opacity: root.canScrollRight ? 1.0 : 0.0
         visible: opacity > 0.01
         scale: rightHover.pressed ? 0.90 : (rightHover.containsMouse ? 1.06 : 1.0)

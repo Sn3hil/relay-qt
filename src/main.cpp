@@ -181,6 +181,7 @@ int main(int argc, char *argv[]) {
     relay::player::MpvController mpvController(&config);
     relay::core::PlaybackCoordinator playback(&client, &mpvController);
     relay::ui::AppController appController(&config, &auth, &client, &playback);
+    appController.setMpvController(&mpvController);
     app.installEventFilter(&appController);
     relay::plugins::ThemeManager themeManager(&config);
     relay::plugins::PluginManager pluginManager(

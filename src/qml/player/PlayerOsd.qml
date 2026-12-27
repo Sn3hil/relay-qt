@@ -22,10 +22,73 @@ Item {
     property string activePopup: ""
     property var sidebars: []
     property string activeSidebarId: ""
+    property bool modalOverlayActive: false
+    readonly property bool seekHoverActive: seekMouse.containsMouse && seekArea.durationSec > 0
+    readonly property real seekHoverRatio: seekArea.width > 0
+        ? Math.max(0.0, Math.min(1.0, seekMouse.mouseX / seekArea.width))
+        : 0.0
+    readonly property real seekHoverSeconds: seekHoverRatio * seekArea.durationSec
+    readonly property real seekHoverX: seekHoverActive
+        ? seekArea.mapToItem(root, Math.max(0.0, Math.min(seekArea.width, seekMouse.mouseX)), 0).x
+        : 0.0
+    readonly property real seekHoverY: seekHoverActive
+        ? seekArea.mapToItem(root, 0, seekTrack.y).y
+        : 0.0
+    property bool _hudArmed: false
+    property string _hudIcon: ""
+    property string _hudText: ""
+    property real _hudRatio: -1.0
+    property bool _hudShown: false
 
     readonly property bool compactLayout: root.width < 680
     readonly property bool macTitlebarOverlay: Qt.platform.os === "osx" && !root.isFullscreen
-    readonly property bool keepOsdOpen: activePopup.length > 0 || scrubbing || bottomHover.hovered || topHover.hovered
+    readonly property bool keepOsdOpen: !modalOverlayActive && (activePopup.length > 0 || scrubbing || bottomHover.hovered || topHover.hovered)
+
+    function showHudFeedback(iconName, labelText, ratioOpt) {
+        if (!labelText || labelText.length === 0) return;
+        _hudIcon = iconName || "";
+        _hudText = labelText;
+        _hudRatio = (ratioOpt !== undefined && ratioOpt !== null) ? Number(ratioOpt) : -1.0;
+        _hudShown = true;
+        hudFeedbackTimer.restart();
+    }
+
+    Timer {
+        id: hudFeedbackTimer
+        interval: 1400
+        repeat: false
+        onTriggered: root._hudShown = false
+    }
+
+    Connections {
+        target: root.player
+        ignoreUnknownSignals: true
+        function onMediaLoaded() {
+            root._hudArmed = true;
+        }
+        function onSpeedChanged() {
+            if (!root._hudArmed || !root.visible || !root.player) return;
+            var sText = root.player.speed.toFixed(2).replace(/\.?0+$/, "") + "x";
+            root.showHudFeedback("speed", "Speed " + sText);
+        }
+        function onAspectRatioChanged() {
+            if (!root._hudArmed || !root.visible || !root.player) return;
+            root.showHudFeedback("aspect_ratio", "Aspect: " + root.player.aspectRatioLabel);
+        }
+        function onVolumeChanged() {
+            if (!root._hudArmed || !root.visible || !root.player || root.modalOverlayActive) return;
+            var vol = Math.round(root.player.volume);
+            root.showHudFeedback(vol <= 0 ? "volume_off" : "volume_up",
+                                 "Volume " + vol + "%",
+                                 Math.max(0.0, Math.min(1.0, root.player.volume / 150.0)));
+        }
+        function onMutedChanged() {
+            if (!root._hudArmed || !root.visible || !root.player || root.modalOverlayActive) return;
+            root.showHudFeedback(root.player.muted ? "volume_off" : "volume_up",
+                                 root.player.muted ? "Muted" : ("Volume " + Math.round(root.player.volume) + "%"),
+                                 root.player.muted ? 0.0 : Math.max(0.0, Math.min(1.0, root.player.volume / 150.0)));
+        }
+    }
 
     signal userInteracted()
     signal closePlayerRequested()
@@ -67,6 +130,9 @@ Item {
 
     onOsdVisibleChanged: {
         if (!osdVisible) activePopup = "";
+    }
+    onModalOverlayActiveChanged: {
+        if (modalOverlayActive) activePopup = "";
     }
 
     Rectangle {
@@ -120,13 +186,86 @@ Item {
         }
     }
 
+    Rectangle {
+        id: hudFeedbackPill
+        opacity: root._hudShown ? 1.0 : 0.0
+        visible: opacity > 0.01
+        scale: root._hudShown ? 1.0 : 0.94
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: topBar.shown ? (root.macTitlebarOverlay ? 96 : 74) : (root.macTitlebarOverlay ? 44 : 22)
+        implicitWidth: Math.min(root.width - 48, hudCol.implicitWidth + 28)
+        implicitHeight: hudCol.implicitHeight + 16
+        radius: 18
+        color: theme.osdBg
+        border.color: "#2EFFFFFF"
+        border.width: 1
+        z: 35
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: theme.animFast
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveStandard
+            }
+        }
+        Behavior on scale {
+            NumberAnimation {
+                duration: theme.animFast
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: theme.curveEnter
+            }
+        }
+
+        ColumnLayout {
+            id: hudCol
+            anchors.centerIn: parent
+            spacing: 6
+
+            RowLayout {
+                spacing: 8
+                MaterialIcon {
+                    visible: root._hudIcon.length > 0
+                    icon: root._hudIcon
+                    size: 18
+                    color: theme.osdAccent
+                }
+                Text {
+                    text: root._hudText
+                    textFormat: Text.PlainText
+                    color: theme.osdText
+                    font.family: theme.fontFamilyBody
+                    font.pixelSize: theme.sp(13)
+                    font.weight: Font.DemiBold
+                }
+            }
+
+            Rectangle {
+                visible: root._hudRatio >= 0.0
+                Layout.fillWidth: true
+                implicitWidth: 110
+                height: 3
+                radius: 1.5
+                color: "#38FFFFFF"
+
+                Rectangle {
+                    height: parent.height
+                    width: parent.width * Math.max(0.0, Math.min(1.0, root._hudRatio))
+                    radius: 1.5
+                    color: theme.osdAccent
+                }
+            }
+        }
+    }
+
     Item {
         id: topBar
+        readonly property bool shown: root.osdVisible && (!root.modalOverlayActive || topHover.hovered)
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: root.macTitlebarOverlay ? 108 : 92
-        opacity: root.osdVisible ? 1.0 : 0.0
+        opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
 
         Behavior on opacity {
@@ -137,7 +276,7 @@ Item {
             }
         }
         transform: Translate {
-            y: root.osdVisible ? 0 : -14
+            y: topBar.shown ? 0 : -14
             Behavior on y {
                 NumberAnimation {
                     duration: theme.animMedium
@@ -1057,11 +1196,12 @@ Item {
 
     Item {
         id: bottomDock
+        readonly property bool shown: root.osdVisible && !root.modalOverlayActive
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         implicitHeight: dockCol.implicitHeight + 34
-        opacity: root.osdVisible ? 1.0 : 0.0
+        opacity: shown ? 1.0 : 0.0
         visible: opacity > 0.01
 
         Behavior on opacity {
@@ -1072,7 +1212,7 @@ Item {
             }
         }
         transform: Translate {
-            y: root.osdVisible ? 0 : 14
+            y: bottomDock.shown ? 0 : 14
             Behavior on y {
                 NumberAnimation {
                     duration: theme.animMedium

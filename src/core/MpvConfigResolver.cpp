@@ -47,10 +47,19 @@ const QSet<QString> &protectedDirectives() {
         QStringLiteral("terminal"),
         QStringLiteral("input-terminal"),
         QStringLiteral("input-ipc-server"),
+        QStringLiteral("input-default-bindings"),
+        QStringLiteral("input-conf"),
         QStringLiteral("player-operation-mode"),
         QStringLiteral("include"),
         QStringLiteral("config-dir"),
-        QStringLiteral("input-conf"),
+        QStringLiteral("load-scripts"),
+        QStringLiteral("script"),
+        QStringLiteral("scripts"),
+        QStringLiteral("scripts-add"),
+        QStringLiteral("scripts-append"),
+        QStringLiteral("script-opts"),
+        QStringLiteral("script-opts-add"),
+        QStringLiteral("script-opts-append"),
     };
     return kProtected;
 }
@@ -164,41 +173,8 @@ void upsertOption(QList<MpvOption> &options, const QString &key, const QString &
     options.append(MpvOption{key, value, source});
 }
 
-bool isOsdUiDirective(const QString &key) {
-    static const QSet<QString> kOsdUi = {
-        QStringLiteral("osd-bar"),
-        QStringLiteral("osd-level"),
-        QStringLiteral("osd-font"),
-        QStringLiteral("osd-font-size"),
-        QStringLiteral("osd-color"),
-        QStringLiteral("osd-back-color"),
-        QStringLiteral("osd-border-style"),
-        QStringLiteral("osd-border-size"),
-        QStringLiteral("osd-border-color"),
-        QStringLiteral("osd-outline-color"),
-        QStringLiteral("osd-outline-size"),
-        QStringLiteral("osd-shadow-color"),
-        QStringLiteral("osd-shadow-offset"),
-        QStringLiteral("osd-scale"),
-        QStringLiteral("osd-scale-by-window"),
-        QStringLiteral("osd-align-x"),
-        QStringLiteral("osd-align-y"),
-        QStringLiteral("osd-margin-x"),
-        QStringLiteral("osd-margin-y"),
-        QStringLiteral("osd-margin-y-offset"),
-        QStringLiteral("osd-bar-align-x"),
-        QStringLiteral("osd-bar-align-y"),
-        QStringLiteral("osd-bar-w"),
-        QStringLiteral("osd-bar-h"),
-        QStringLiteral("osd-bar-border-size"),
-        QStringLiteral("osd-bar-outline-size"),
-    };
-    return kOsdUi.contains(key);
-}
-
 void parseMpvConfFile(const QString &filePath,
                       const QString &sourceLabel,
-                      bool allowUserOsdDirectives,
                       MpvResolvedConfig &out) {
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -236,10 +212,9 @@ void parseMpvConfFile(const QString &filePath,
         QString value;
         if (!parseOptionLine(trimmed, key, value)) continue;
 
-        if (MpvConfigResolver::isProtectedEmbeddedDirective(key) &&
-            !(allowUserOsdDirectives && isOsdUiDirective(key))) {
+        if (MpvConfigResolver::isProtectedEmbeddedDirective(key)) {
             out.warnings.append(
-                QStringLiteral("%1:%2: Ignored '%3=%4' (controlled by embedded player)")
+                QStringLiteral("%1:%2: Ignored '%3=%4' (controlled by Relay Player)")
                     .arg(QFileInfo(filePath).fileName())
                     .arg(lineNo)
                     .arg(key, value));
@@ -247,103 +222,6 @@ void parseMpvConfFile(const QString &filePath,
         }
 
         upsertOption(out.options, key, value, sourceLabel);
-    }
-}
-
-void scanInputConf(const QString &inputConfPath, MpvResolvedConfig &out) {
-    QFile file(inputConfPath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        out.warnings.append(QStringLiteral("Could not open input.conf: %1").arg(inputConfPath));
-        return;
-    }
-    out.loadedFiles.append(inputConfPath);
-
-    QTextStream stream(&file);
-    while (!stream.atEnd()) {
-        const QString line = stripInlineComment(stream.readLine()).trimmed();
-        if (line.isEmpty()) continue;
-        int ws = -1;
-        for (int i = 0; i < line.size(); ++i) {
-            if (line.at(i).isSpace()) {
-                ws = i;
-                break;
-            }
-        }
-        if (ws > 0) {
-            out.inputBindings.insert(line.left(ws).trimmed());
-        }
-    }
-}
-
-void scanScriptOpts(const QString &mpvDir, MpvResolvedConfig &out) {
-    const QDir scriptOptsDir(QDir(mpvDir).filePath(QStringLiteral("script-opts")));
-    if (!scriptOptsDir.exists()) return;
-
-    const QFileInfoList entries =
-        scriptOptsDir.entryInfoList(QStringList{QStringLiteral("*.conf")},
-                                    QDir::Files,
-                                    QDir::Name | QDir::IgnoreCase);
-    for (const QFileInfo &fi : entries) {
-        const QString fileName = fi.fileName();
-        if (fileName.size() <= 5) continue;
-        const QString prefix = fileName.chopped(5).trimmed();
-        if (prefix.isEmpty()) continue;
-
-        QFile file(fi.absoluteFilePath());
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            out.warnings.append(
-                QStringLiteral("Could not open script-opts file: %1").arg(fi.absoluteFilePath()));
-            continue;
-        }
-        out.loadedFiles.append(fi.absoluteFilePath());
-
-        QTextStream stream(&file);
-        while (!stream.atEnd()) {
-            const QString line = stripInlineComment(stream.readLine()).trimmed();
-            if (line.isEmpty()) continue;
-            const int eqIdx = line.indexOf(QLatin1Char('='));
-            if (eqIdx <= 0) continue;
-            const QString key = line.left(eqIdx).trimmed();
-            const QString val = line.mid(eqIdx + 1).trimmed();
-            if (key.isEmpty()) continue;
-
-            const QString fullKey = prefix + QLatin1Char('-') + key;
-            bool updated = false;
-            for (auto &pair : out.scriptOpts) {
-                if (pair.first == fullKey) {
-                    pair.second = val;
-                    updated = true;
-                    break;
-                }
-            }
-            if (!updated) {
-                out.scriptOpts.append(qMakePair(fullKey, val));
-            }
-        }
-    }
-}
-
-void scanUserScripts(const QString &mpvDir, MpvResolvedConfig &out) {
-    const QDir scriptsDir(QDir(mpvDir).filePath(QStringLiteral("scripts")));
-    if (!scriptsDir.exists()) return;
-
-    const QFileInfoList entries = scriptsDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
-                                                           QDir::Name | QDir::IgnoreCase);
-    for (const QFileInfo &fi : entries) {
-        if (fi.isFile()) {
-            const QString ext = fi.suffix().toLower();
-            if (ext == QLatin1String("lua") || ext == QLatin1String("js") || ext == QLatin1String("so") ||
-                ext == QLatin1String("dylib")) {
-                out.loadedFiles.append(fi.absoluteFilePath());
-                out.scriptPaths.append(fi.absoluteFilePath());
-            }
-        } else if (fi.isDir()) {
-            const QDir sub(fi.absoluteFilePath());
-            if (sub.exists(QStringLiteral("main.lua")) || sub.exists(QStringLiteral("main.js"))) {
-                out.loadedFiles.append(fi.absoluteFilePath());
-                out.scriptPaths.append(fi.absoluteFilePath());
-            }
-        }
     }
 }
 
@@ -371,38 +249,23 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
     upsertOption(result.options, QStringLiteral("hwdec"), QStringLiteral("auto-safe"), QStringLiteral("builtin"));
     upsertOption(result.options, QStringLiteral("ytdl"), QStringLiteral("no"), QStringLiteral("builtin"));
 
-    const bool allowUserOsdDirectives = (mode == MpvConfigMode::SystemMpvDir);
-
     if (mode == MpvConfigMode::SystemMpvDir) {
         const QString dir = systemMpvDir.isEmpty() ? defaultSystemMpvDir() : systemMpvDir;
         const QFileInfo dirInfo(dir);
         if (dirInfo.exists() && dirInfo.isDir()) {
-            upsertOption(result.options, QStringLiteral("config-dir"), dirInfo.absoluteFilePath(), QStringLiteral("system"));
-            upsertOption(result.options, QStringLiteral("load-scripts"), QStringLiteral("yes"), QStringLiteral("system"));
-            upsertOption(result.options, QStringLiteral("input-default-bindings"), QStringLiteral("yes"), QStringLiteral("system"));
-            upsertOption(result.options, QStringLiteral("osd-level"), QStringLiteral("1"), QStringLiteral("system"));
-            upsertOption(result.options, QStringLiteral("osd-bar"), QStringLiteral("no"), QStringLiteral("system"));
-
             const QString confPath = QDir(dir).filePath(QStringLiteral("mpv.conf"));
             if (QFileInfo::exists(confPath)) {
-                parseMpvConfFile(confPath, QStringLiteral("system"), allowUserOsdDirectives, result);
+                parseMpvConfFile(confPath, QStringLiteral("system"), result);
+            } else {
+                result.warnings.append(QStringLiteral("No mpv.conf found at %1").arg(confPath));
             }
-
-            const QString inputConfPath = QDir(dir).filePath(QStringLiteral("input.conf"));
-            if (QFileInfo::exists(inputConfPath)) {
-                upsertOption(result.options, QStringLiteral("input-conf"), inputConfPath, QStringLiteral("system"));
-                scanInputConf(inputConfPath, result);
-            }
-
-            scanUserScripts(dir, result);
-            scanScriptOpts(dir, result);
         } else {
             result.warnings.append(QStringLiteral("System mpv directory not found at %1").arg(dir));
         }
     } else if (mode == MpvConfigMode::CustomFile) {
         const QFileInfo fi(customFilePath);
         if (!customFilePath.isEmpty() && fi.exists() && fi.isFile()) {
-            parseMpvConfFile(customFilePath, QStringLiteral("custom-file"), false, result);
+            parseMpvConfFile(customFilePath, QStringLiteral("custom-file"), result);
         } else {
             result.warnings.append(QStringLiteral("Custom mpv config file missing: %1").arg(customFilePath));
         }
@@ -430,34 +293,21 @@ MpvResolvedConfig MpvConfigResolver::resolve(MpvConfigMode mode,
         QString key;
         QString val;
         if (!parseOptionLine(stripped, key, val)) continue;
-        if (isProtectedEmbeddedDirective(key) &&
-            !(allowUserOsdDirectives && isOsdUiDirective(key))) {
+        if (isProtectedEmbeddedDirective(key)) {
             result.warnings.append(
-                QStringLiteral("Extra option '%1=%2' ignored (controlled by embedded player)").arg(key, val));
+                QStringLiteral("Extra option '%1=%2' ignored (controlled by Relay Player)").arg(key, val));
             continue;
         }
         upsertOption(result.options, key, val, QStringLiteral("extra"));
     }
 
-    // 4. Hard embedded invariants (must never be overridden).
-    // In SystemMpvDir mode, leave OSD visibility/styling to user config and Lua scripts.
+    // Hard embedded invariants: Relay owns VO, OSC/OSD rendering, script loading, and input handling.
     upsertOption(result.options, QStringLiteral("vo"), QStringLiteral("libmpv"), QStringLiteral("required"));
     upsertOption(result.options, QStringLiteral("osc"), QStringLiteral("no"), QStringLiteral("required"));
-    if (!allowUserOsdDirectives) {
-        upsertOption(result.options, QStringLiteral("osd-bar"), QStringLiteral("no"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-level"), QStringLiteral("0"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-scale-by-window"), QStringLiteral("no"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-border-style"), QStringLiteral("background-box"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-border-size"), QStringLiteral("6"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-shadow-offset"), QStringLiteral("0"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-color"), QStringLiteral("#FFFFFFFF"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-back-color"), QStringLiteral("#E8141416"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-font-size"), QStringLiteral("15"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-align-x"), QStringLiteral("left"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-align-y"), QStringLiteral("top"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-margin-x"), QStringLiteral("20"), QStringLiteral("required"));
-        upsertOption(result.options, QStringLiteral("osd-margin-y"), QStringLiteral("76"), QStringLiteral("required"));
-    }
+    upsertOption(result.options, QStringLiteral("osd-bar"), QStringLiteral("no"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("osd-level"), QStringLiteral("0"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("load-scripts"), QStringLiteral("no"), QStringLiteral("required"));
+    upsertOption(result.options, QStringLiteral("input-default-bindings"), QStringLiteral("no"), QStringLiteral("required"));
     upsertOption(result.options, QStringLiteral("keep-open"), QStringLiteral("yes"), QStringLiteral("required"));
 
     return result;

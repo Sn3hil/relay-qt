@@ -33,6 +33,8 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <mpv/client.h>
+
 using namespace relay::core;
 using namespace relay::player;
 using namespace relay::plugins;
@@ -72,6 +74,55 @@ private slots:
 
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
+        const QString userDir = dir.filePath(QStringLiteral("user-plugins"));
+        const QString dataDir = dir.filePath(QStringLiteral("plugin-data"));
+        QVERIFY(QDir().mkpath(userDir + QStringLiteral("/modal-probe/ui")));
+        {
+            QFile mf(userDir + QStringLiteral("/modal-probe/manifest.json"));
+            QVERIFY(mf.open(QIODevice::WriteOnly | QIODevice::Text));
+            mf.write(
+                "{"
+                "\"id\":\"com.test.modal-probe\","
+                "\"name\":\"Modal Probe\","
+                "\"version\":\"1.0.0\","
+                "\"type\":\"extension\","
+                "\"defaultEnabled\":true,"
+                "\"permissions\":[\"ui.osd\"],"
+                "\"actions\":[{\"id\":\"open_probe\",\"label\":\"Open Modal\",\"defaultKeybind\":\"Ctrl+P\"}],"
+                "\"ui\":{\"osdOverlay\":{\"qml\":\"ui/ModalProbe.qml\",\"slot\":\"topRight\"}}"
+                "}");
+            mf.close();
+
+            QFile qf(userDir + QStringLiteral("/modal-probe/ui/ModalProbe.qml"));
+            QVERIFY(qf.open(QIODevice::WriteOnly | QIODevice::Text));
+            qf.write(
+                "import QtQuick\n"
+                "Item {\n"
+                "  property var pluginApi: null\n"
+                "  property var theme: null\n"
+                "  property bool capturesKeys: false\n"
+                "  property int enterCount: 0\n"
+                "  signal releaseFocusRequested()\n"
+                "  function closeModal() { capturesKeys = false; releaseFocusRequested(); }\n"
+                "  objectName: \"modalProbeOverlay\"\n"
+                "  Connections {\n"
+                "    target: pluginApi ? pluginApi.actions : null\n"
+                "    ignoreUnknownSignals: true\n"
+                "    function onTriggered(id) {\n"
+                "      if (id === \"open_probe\") { capturesKeys = true; probeInput.forceActiveFocus(); }\n"
+                "    }\n"
+                "  }\n"
+                "  TextInput {\n"
+                "    id: probeInput\n"
+                "    objectName: \"modalProbeInput\"\n"
+                "    enabled: capturesKeys\n"
+                "    Keys.onReturnPressed: function(e) { e.accepted = true; enterCount += 1; }\n"
+                "    Keys.onEnterPressed: function(e) { e.accepted = true; enterCount += 1; }\n"
+                "  }\n"
+                "}\n");
+            qf.close();
+        }
+
         Config config(dir.filePath(QStringLiteral("config.json")));
         auto store = std::make_shared<RecordingSecretStore>();
         AuthManager auth(&config, store);
@@ -80,9 +131,14 @@ private slots:
         PlaybackCoordinator playback(&client, &mpvController);
         ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
         AppController appController(&config, &auth, &client, &playback, &thumbCache);
+        appController.setMpvController(&mpvController);
         ThemeManager themeManager(&config);
         PluginManager pluginManager(
             &config, store, &playback, &mpvController, &appController, &themeManager);
+        pluginManager.setDirectories(
+            PluginManager::defaultBuiltInPluginsDir(),
+            userDir,
+            dataDir);
 
         qmlRegisterType<MpvItem>("Relay.Player", 1, 0, "MpvItem");
         qmlRegisterType<SyncplayClient>("Relay.Plugins", 1, 0, "SyncplayClient");
@@ -143,8 +199,17 @@ private slots:
             for (QObject *k : kids) objStack.append(k);
         }
         QVERIFY(settingsView != nullptr);
+        settingsView->setProperty("activeCategory", QStringLiteral("mpv"));
+        QCoreApplication::processEvents();
+        settingsView->setProperty("activeCategory", QStringLiteral("keybinds"));
+        QCoreApplication::processEvents();
+        settingsView->setProperty("activeCategory", QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        settingsView->setProperty("activeCategory", QStringLiteral("account"));
+        QCoreApplication::processEvents();
         settingsView->setProperty("expandedPluginId", QStringLiteral("relay.builtin.syncplay"));
         QCoreApplication::processEvents();
+        QCOMPARE(settingsView->property("activeCategory").toString(), QStringLiteral("plugins"));
         QVERIFY(store->readKeys.contains(QStringLiteral("plugin:relay.builtin.syncplay:password")));
         QCOMPARE(qmlWarnings.size(), 0);
 
@@ -355,8 +420,15 @@ private slots:
         delete themeObj;
 
         QVERIFY(!pluginManager.activeOsdOverlays().isEmpty());
-        const QString syncplayOverlayQml =
-            pluginManager.activeOsdOverlays().first().toMap().value(QStringLiteral("qmlUrl")).toString();
+        QString syncplayOverlayQml;
+        for (const QVariant &v : pluginManager.activeOsdOverlays()) {
+            const QVariantMap map = v.toMap();
+            if (map.value(QStringLiteral("pluginId")).toString() == QLatin1String("relay.builtin.syncplay")) {
+                syncplayOverlayQml = map.value(QStringLiteral("qmlUrl")).toString();
+                break;
+            }
+        }
+        QVERIFY(!syncplayOverlayQml.isEmpty());
         QQmlComponent ovComp(&engine, QUrl(syncplayOverlayQml));
         QVERIFY2(ovComp.isReady(), qPrintable(ovComp.errorString()));
         auto *ovItem = qobject_cast<QQuickItem *>(ovComp.createWithInitialProperties({
@@ -425,6 +497,7 @@ private slots:
         emit client.tvShowsFetched(shows, false);
 
         QQmlEngine engine;
+        engine.addImageProvider(QStringLiteral("thumb"), new ThumbImageProvider(&thumbCache));
         QList<QQmlError> qmlWarnings;
         connect(&engine, &QQmlEngine::warnings, this,
                 [&qmlWarnings](const QList<QQmlError> &warnings) {
@@ -787,6 +860,55 @@ Window {
 
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
+        const QString userDir = dir.filePath(QStringLiteral("user-plugins"));
+        const QString dataDir = dir.filePath(QStringLiteral("plugin-data"));
+        QVERIFY(QDir().mkpath(userDir + QStringLiteral("/modal-probe/ui")));
+        {
+            QFile mf(userDir + QStringLiteral("/modal-probe/manifest.json"));
+            QVERIFY(mf.open(QIODevice::WriteOnly | QIODevice::Text));
+            mf.write(
+                "{"
+                "\"id\":\"com.test.modal-probe\","
+                "\"name\":\"Modal Probe\","
+                "\"version\":\"1.0.0\","
+                "\"type\":\"extension\","
+                "\"defaultEnabled\":true,"
+                "\"permissions\":[\"ui.osd\"],"
+                "\"actions\":[{\"id\":\"open_probe\",\"label\":\"Open Modal\",\"defaultKeybind\":\"Ctrl+P\"}],"
+                "\"ui\":{\"osdOverlay\":{\"qml\":\"ui/ModalProbe.qml\",\"slot\":\"topRight\"}}"
+                "}");
+            mf.close();
+
+            QFile qf(userDir + QStringLiteral("/modal-probe/ui/ModalProbe.qml"));
+            QVERIFY(qf.open(QIODevice::WriteOnly | QIODevice::Text));
+            qf.write(
+                "import QtQuick\n"
+                "Item {\n"
+                "  property var pluginApi: null\n"
+                "  property var theme: null\n"
+                "  property bool capturesKeys: false\n"
+                "  property int enterCount: 0\n"
+                "  signal releaseFocusRequested()\n"
+                "  function closeModal() { capturesKeys = false; releaseFocusRequested(); }\n"
+                "  objectName: \"modalProbeOverlay\"\n"
+                "  Connections {\n"
+                "    target: pluginApi ? pluginApi.actions : null\n"
+                "    ignoreUnknownSignals: true\n"
+                "    function onTriggered(id) {\n"
+                "      if (id === \"open_probe\") { capturesKeys = true; probeInput.forceActiveFocus(); }\n"
+                "    }\n"
+                "  }\n"
+                "  TextInput {\n"
+                "    id: probeInput\n"
+                "    objectName: \"modalProbeInput\"\n"
+                "    enabled: capturesKeys\n"
+                "    Keys.onReturnPressed: function(e) { e.accepted = true; enterCount += 1; }\n"
+                "    Keys.onEnterPressed: function(e) { e.accepted = true; enterCount += 1; }\n"
+                "  }\n"
+                "}\n");
+            qf.close();
+        }
+
         Config config(dir.filePath(QStringLiteral("config.json")));
         auto store = std::make_shared<RecordingSecretStore>();
         AuthManager auth(&config, store);
@@ -795,14 +917,20 @@ Window {
         PlaybackCoordinator playback(&client, &mpvController);
         ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
         AppController appController(&config, &auth, &client, &playback, &thumbCache);
+        appController.setMpvController(&mpvController);
         ThemeManager themeManager(&config);
         PluginManager pluginManager(
             &config, store, &playback, &mpvController, &appController, &themeManager);
+        pluginManager.setDirectories(
+            PluginManager::defaultBuiltInPluginsDir(),
+            userDir,
+            dataDir);
 
         qmlRegisterType<MpvItem>("Relay.Player", 1, 0, "MpvItem");
         qmlRegisterType<SyncplayClient>("Relay.Plugins", 1, 0, "SyncplayClient");
 
         QQmlEngine engine;
+        engine.addImageProvider(QStringLiteral("thumb"), new ThumbImageProvider(&thumbCache));
         QList<QQmlError> qmlWarnings;
         connect(&engine, &QQmlEngine::warnings, this,
                 [&qmlWarnings](const QList<QQmlError> &warnings) {
@@ -950,6 +1078,34 @@ Window {
         QCOMPARE(chatInput->isEnabled(), false);
         QCOMPARE(pvItem->property("osdVisible").toBool(), false);
 
+        // When a plugin modal overlay sets capturesKeys=true, Enter must go to that overlay,
+        // NOT pop Syncplay quick chat!
+        pvItem->forceActiveFocus();
+        QKeyEvent openModalKey(QEvent::KeyPress, Qt::Key_P, Qt::ControlModifier);
+        QCoreApplication::sendEvent(&win, &openModalKey);
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(pvItem->property("modalOverlayActive").toBool(), true);
+
+        QQuickItem *probeOverlay = findByName(pvItem, QStringLiteral("modalProbeOverlay"));
+        QVERIFY(probeOverlay != nullptr);
+        QQuickItem *probeInput = findByName(pvItem, QStringLiteral("modalProbeInput"));
+        QVERIFY(probeInput != nullptr);
+        QTRY_VERIFY(probeInput->hasActiveFocus());
+
+        QKeyEvent enterWhileModal(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &enterWhileModal);
+        QCoreApplication::processEvents();
+        QCOMPARE(chatInput->isEnabled(), false);
+        QCOMPARE(probeOverlay->property("enterCount").toInt(), 1);
+
+        QKeyEvent escModalPress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escModalPress);
+        QKeyEvent escModalRel(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escModalRel);
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(pvItem->property("modalOverlayActive").toBool(), false);
+        QCOMPARE(exitSpy.count(), 0);
+
         sp->disconnectFromServer();
         delete pvItem;
         delete themeObj;
@@ -973,6 +1129,7 @@ Window {
         AppController appController(&config, &auth, &client, &playback, &thumbCache);
 
         QQmlEngine engine;
+        engine.addImageProvider(QStringLiteral("thumb"), new ThumbImageProvider(&thumbCache));
         QList<QQmlError> qmlWarnings;
         connect(&engine, &QQmlEngine::warnings, this,
                 [&qmlWarnings](const QList<QQmlError> &warnings) {
@@ -1040,6 +1197,600 @@ Window {
 
         delete bvItem;
         delete themeObj;
+        QCOMPARE(qmlWarnings.size(), 0);
+    }
+
+    void verifiesSettingsViewLayoutAndAllPanes() {
+        Q_INIT_RESOURCE(relay_qml);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString mpvDir = dir.filePath(QStringLiteral("xdg/mpv"));
+        QVERIFY(QDir().mkpath(mpvDir + QStringLiteral("/scripts")));
+        QVERIFY(QDir().mkpath(mpvDir + QStringLiteral("/script-opts")));
+        {
+            QFile sf(mpvDir + QStringLiteral("/scripts/subdl.lua"));
+            QVERIFY(sf.open(QIODevice::WriteOnly | QIODevice::Text));
+            sf.write("mp.add_key_binding('Ctrl+u', 'subdl-search', function() end)\n");
+        }
+        {
+            QFile cf(mpvDir + QStringLiteral("/script-opts/subdl.conf"));
+            QVERIFY(cf.open(QIODevice::WriteOnly | QIODevice::Text));
+            cf.write("# API Key\napi_key=secret123\n# Search hotkey\nkey_search=Ctrl+u\n# Auto select\nauto_select=yes\n");
+        }
+        {
+            QFile inf(mpvDir + QStringLiteral("/input.conf"));
+            QVERIFY(inf.open(QIODevice::WriteOnly | QIODevice::Text));
+            inf.write("Ctrl+u script-binding subdl/subdl-search\nSpace cycle pause\n");
+        }
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", dir.filePath(QStringLiteral("xdg")).toUtf8());
+
+        Config config(dir.filePath(QStringLiteral("config.json")));
+        config.setMpvConfigMode(MpvConfigMode::SystemMpvDir);
+        auto store = std::make_shared<RecordingSecretStore>();
+        AuthManager auth(&config, store);
+        RelayClient client(&config, &auth);
+        MpvController mpvController(&config);
+        PlaybackCoordinator playback(&client, &mpvController);
+        ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
+        AppController appController(&config, &auth, &client, &playback, &thumbCache);
+        ThemeManager themeManager(&config);
+        PluginManager pluginManager(
+            &config, store, &playback, &mpvController, &appController, &themeManager);
+
+        QQmlEngine engine;
+        engine.addImageProvider(QStringLiteral("thumb"), new ThumbImageProvider(&thumbCache));
+        QList<QQmlError> qmlWarnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&qmlWarnings](const QList<QQmlError> &warnings) {
+                    qmlWarnings.append(warnings);
+                });
+
+        QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
+        QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
+        QObject *themeObj = themeComp.create();
+        QVERIFY(themeObj != nullptr);
+
+        QQuickWindow win;
+        win.resize(1280, 832);
+        win.show();
+        win.requestActivate();
+
+        QQmlComponent svComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/SettingsView.qml")));
+        QVERIFY2(svComp.isReady(), qPrintable(svComp.errorString()));
+        auto *svItem = qobject_cast<QQuickItem *>(svComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("config"), QVariant::fromValue(&config)},
+            {QStringLiteral("authManager"), QVariant::fromValue(&auth)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("mpvController"), QVariant::fromValue(&mpvController)},
+            {QStringLiteral("themeManager"), QVariant::fromValue(&themeManager)},
+            {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+        }));
+        QVERIFY2(svItem != nullptr, qPrintable(svComp.errorString()));
+        svItem->setParentItem(win.contentItem());
+        QCoreApplication::processEvents();
+
+        auto findByName = [](QQuickItem *rootItem, const QString &name) -> QQuickItem * {
+            QList<QQuickItem *> stack{rootItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->objectName() == name) return cur;
+                const auto kids = cur->childItems();
+                for (QQuickItem *k : kids) stack.append(k);
+            }
+            return nullptr;
+        };
+
+        QQuickItem *navRail = findByName(svItem, QStringLiteral("settingsNavRail"));
+        QQuickItem *scroller = findByName(svItem, QStringLiteral("settingsScroller"));
+        QQuickItem *paneStack = findByName(svItem, QStringLiteral("settingsPaneStack"));
+        QVERIFY(navRail != nullptr);
+        QVERIFY(scroller != nullptr);
+        QVERIFY(paneStack != nullptr);
+
+        QTRY_VERIFY(scroller->width() >= 500.0);
+        QVERIFY2(navRail->width() <= 260.0,
+                 qPrintable(QStringLiteral("navRail=%1 scroller=%2 paneStack=%3")
+                                .arg(navRail->width())
+                                .arg(scroller->width())
+                                .arg(paneStack->width())));
+        QVERIFY(scroller->height() >= 400.0);
+
+        const struct {
+            const char *cat;
+            const char *paneName;
+        } cases[] = {
+            {"account", "settingsAccountPane"},
+            {"mpv", "settingsMpvPane"},
+            {"keybinds", "settingsKeybindsPane"},
+            {"appearance", "settingsAppearancePane"},
+            {"plugins", "settingsPluginsPane"},
+        };
+        for (const auto &c : cases) {
+            svItem->setProperty("activeCategory", QString::fromLatin1(c.cat));
+            QCoreApplication::processEvents();
+            QQuickItem *pane = findByName(svItem, QString::fromLatin1(c.paneName));
+            QVERIFY(pane != nullptr);
+            QCOMPARE(pane->isVisible(), true);
+            QVERIFY2(pane->width() >= 500.0,
+                     qPrintable(QStringLiteral("%1 width=%2").arg(QLatin1String(c.paneName)).arg(pane->width())));
+            QVERIFY2(pane->height() >= 150.0,
+                     qPrintable(QStringLiteral("%1 height=%2 impl=%3")
+                                    .arg(QLatin1String(c.paneName))
+                                    .arg(pane->height())
+                                    .arg(pane->implicitHeight())));
+        }
+
+        // Verify narrow horizontal-pill layout (width < 760)
+        svItem->setProperty("activeCategory", QStringLiteral("account"));
+        win.resize(640, 832);
+        svItem->setWidth(640);
+        QCoreApplication::processEvents();
+        QCOMPARE(navRail->isVisible(), false);
+        QTRY_VERIFY(scroller->width() >= 550.0);
+
+        if (oldXdg.isEmpty()) qunsetenv("XDG_CONFIG_HOME");
+        else qputenv("XDG_CONFIG_HOME", oldXdg);
+
+        delete svItem;
+        delete themeObj;
+        QCOMPARE(qmlWarnings.size(), 0);
+    }
+
+    void verifiesBrowseLaunchTopScrollBackdropAlignmentAndSplitNav() {
+        Q_INIT_RESOURCE(relay_qml);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Config config(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<RecordingSecretStore>();
+        AuthManager auth(&config, store);
+        RelayClient client(&config, &auth);
+        MpvController mpvController(&config);
+        PlaybackCoordinator playback(&client, &mpvController);
+        ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
+        AppController appController(&config, &auth, &client, &playback, &thumbCache);
+
+        QQmlEngine engine;
+        engine.addImageProvider(QStringLiteral("thumb"), new ThumbImageProvider(&thumbCache));
+        QList<QQmlError> qmlWarnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&qmlWarnings](const QList<QQmlError> &warnings) {
+                    qmlWarnings.append(warnings);
+                });
+
+        QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
+        QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
+        QObject *themeObj = themeComp.create();
+        QVERIFY(themeObj != nullptr);
+
+        QQuickWindow win;
+        win.resize(1280, 832);
+        win.show();
+        win.requestActivate();
+
+        QQmlComponent bvComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/BrowseView.qml")));
+        QVERIFY2(bvComp.isReady(), qPrintable(bvComp.errorString()));
+        auto *bvItem = qobject_cast<QQuickItem *>(bvComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+            {QStringLiteral("mode"), QStringLiteral("movies")},
+        }));
+        QVERIFY(bvItem != nullptr);
+        bvItem->setParentItem(win.contentItem());
+
+        QQmlComponent navComp(&engine);
+        navComp.setData(
+            "import QtQuick\n"
+            "import 'qrc:/relay/components'\n"
+            "Item {\n"
+            "    required property var theme\n"
+            "    property alias nav: topNav\n"
+            "    width: 1280; height: 832\n"
+            "    TopNavPill {\n"
+            "        id: topNav\n"
+            "        theme: parent.theme\n"
+            "        activeTab: 'movies'\n"
+            "        splitEligible: true\n"
+            "        scrolled: false\n"
+            "        anchors.top: parent.top\n"
+            "        anchors.topMargin: 12\n"
+            "        anchors.horizontalCenter: parent.horizontalCenter\n"
+            "    }\n"
+            "}\n",
+            QUrl(QStringLiteral("qrc:/relay/")));
+        QVERIFY2(navComp.isReady(), qPrintable(navComp.errorString()));
+        auto *navHost = qobject_cast<QQuickItem *>(navComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+        }));
+        QVERIFY2(navHost != nullptr, qPrintable(navComp.errorString()));
+        navHost->setParentItem(win.contentItem());
+        auto *navItem = navHost->property("nav").value<QQuickItem *>();
+        QVERIFY(navItem != nullptr);
+        QCoreApplication::processEvents();
+
+        // Simulate startup focusPrimary(false) BEFORE library data arrives (real launch flow!).
+        QMetaObject::invokeMethod(bvItem, "focusPrimary", Q_ARG(QVariant, false));
+        QCoreApplication::processEvents();
+
+        // Populate movies with backdrop URLs after startup focus call.
+        const QString heroPngPath = dir.filePath(QStringLiteral("hero.png"));
+        const QString posterPngPath = dir.filePath(QStringLiteral("poster.png"));
+        {
+            QImage hImg(320, 180, QImage::Format_RGB32);
+            hImg.fill(QColor(40, 80, 120));
+            QVERIFY(hImg.save(heroPngPath));
+            QImage pImg(120, 180, QImage::Format_RGB32);
+            pImg.fill(QColor(80, 40, 60));
+            QVERIFY(pImg.save(posterPngPath));
+        }
+        const QString heroFileUrl = QUrl::fromLocalFile(heroPngPath).toString();
+        const QString posterFileUrl = QUrl::fromLocalFile(posterPngPath).toString();
+
+        QList<MovieItem> movies;
+        for (int i = 0; i < 12; ++i) {
+            MovieItem m;
+            m.accountId = 1;
+            m.torrentId = 10 + i;
+            m.fileId = 0;
+            m.tmdbId = 100 + i;
+            m.title = QStringLiteral("Movie %1").arg(i);
+            m.year = QStringLiteral("2024");
+            m.backdropUrl = heroFileUrl;
+            m.posterUrl = posterFileUrl;
+            movies.append(m);
+        }
+        emit client.moviesFetched(movies, false);
+
+        auto findByName = [](QQuickItem *rootItem, const QString &name) -> QQuickItem * {
+            QList<QQuickItem *> stack{rootItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->objectName() == name) return cur;
+                const auto kids = cur->childItems();
+                for (QQuickItem *k : kids) stack.append(k);
+            }
+            return nullptr;
+        };
+
+        QQuickItem *moviesGrid = nullptr;
+        {
+            QList<QQuickItem *> stack{bvItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->property("cols").isValid() && cur->property("originY").isValid() && cur->isVisible()) {
+                    moviesGrid = cur;
+                    break;
+                }
+                for (QQuickItem *k : cur->childItems()) stack.append(k);
+            }
+        }
+        QVERIFY(moviesGrid != nullptr);
+
+        // Must stay pinned at top of hero (contentY == originY < -400).
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            return moviesGrid->property("originY").toReal() < -400.0 &&
+                   qAbs(moviesGrid->property("contentY").toReal() - moviesGrid->property("originY").toReal()) < 1.0;
+        })(), 2000);
+        QCOMPARE(bvItem->property("navScrolled").toBool(), false);
+
+        // Verify TopNavPill starts in expanded split mode with separate left & right capsules.
+        QQuickItem *leftCap = findByName(navItem, QStringLiteral("topNavLeftCapsule"));
+        QQuickItem *rightCap = findByName(navItem, QStringLiteral("topNavRightCapsule"));
+        QQuickItem *activeInd = findByName(navItem, QStringLiteral("topNavActiveIndicator"));
+        QQuickItem *searchBox = findByName(navItem, QStringLiteral("topNavSearchBox"));
+        QVERIFY(leftCap != nullptr && rightCap != nullptr && activeInd != nullptr && searchBox != nullptr);
+        QCOMPARE(navItem->property("splitMode").toBool(), true);
+        QTRY_VERIFY(rightCap->x() > leftCap->x() + leftCap->width() + 200.0);
+
+        // Scrolling down past hero triggers navScrolled -> contracts into unified pill cleanly.
+        const qreal orgY = moviesGrid->property("originY").toReal();
+        moviesGrid->setProperty("contentY", orgY + 400.0);
+        QTRY_COMPARE(bvItem->property("navScrolled").toBool(), true);
+        navItem->setProperty("scrolled", true);
+        QCOMPARE(navItem->property("splitMode").toBool(), false);
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            return navItem->width() < 600.0 &&
+                   rightCap->x() >= leftCap->x() + leftCap->width();
+        })(), 2000);
+
+        // Search expand & contract works in unified pill without overlapping left capsule.
+        QMetaObject::invokeMethod(navItem, "focusSearch");
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            return searchBox->width() >= 100.0 &&
+                   rightCap->x() >= leftCap->x() + leftCap->width();
+        })(), 2000);
+        QMetaObject::invokeMethod(navItem, "clearAndCloseSearch");
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() { return searchBox->width() <= 2.0; })(), 2000);
+
+        // Switching active tab slides activeTabIndicator to new x position.
+        const qreal moviesIndX = activeInd->x();
+        navItem->setProperty("activeTab", QStringLiteral("shows"));
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() { return activeInd->x() > moviesIndX + 20.0; })(), 2000);
+
+        // Overview backdrop covers preserve top alignment and expand height properly.
+        QQmlComponent mdComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/MovieDetailsView.qml")));
+        QVERIFY2(mdComp.isReady(), qPrintable(mdComp.errorString()));
+        auto *mdItem = qobject_cast<QQuickItem *>(mdComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+        }));
+        QVERIFY(mdItem != nullptr);
+        QVERIFY(mdItem->property("backdropHeight").toReal() >= 540.0);
+
+        delete mdItem;
+        delete navHost;
+        delete bvItem;
+        delete themeObj;
+        QCOMPARE(qmlWarnings.size(), 0);
+    }
+
+    void verifiesDynamicHeroSelectorColorAndSettingsToggle() {
+        Q_INIT_RESOURCE(relay_qml);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+        // Direct algorithm verification mirroring 24fps-client/lib/banner-color.ts.
+        QImage blueImg(64, 36, QImage::Format_RGBA8888);
+        blueImg.fill(QColor(24, 120, 230));
+        const QColor blueAccent = AppController::extractAccentFromImage(blueImg);
+        QVERIFY(blueAccent.isValid());
+        QVERIFY(blueAccent.blue() > blueAccent.red() + 40);
+
+        QImage grayImg(64, 36, QImage::Format_RGBA8888);
+        grayImg.fill(QColor(90, 90, 90));
+        QCOMPARE(AppController::extractAccentFromImage(grayImg), QColor(0xd4, 0xd4, 0xd8));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString bannerPath = dir.filePath(QStringLiteral("amber_hero.png"));
+        {
+            QImage warmImg(160, 90, QImage::Format_RGB32);
+            warmImg.fill(QColor(230, 110, 30));
+            QVERIFY(warmImg.save(bannerPath));
+        }
+
+        Config config(dir.filePath(QStringLiteral("config.json")));
+        QCOMPARE(config.dynamicBannerColors(), true);
+        auto store = std::make_shared<RecordingSecretStore>();
+        AuthManager auth(&config, store);
+        RelayClient client(&config, &auth);
+        MpvController mpvController(&config);
+        PlaybackCoordinator playback(&client, &mpvController);
+        ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
+        AppController appController(&config, &auth, &client, &playback, &thumbCache);
+        ThemeManager themeManager(&config);
+        PluginManager pluginManager(
+            &config, store, &playback, &mpvController, &appController, &themeManager);
+
+        QQmlEngine engine;
+        QList<QQmlError> qmlWarnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&qmlWarnings](const QList<QQmlError> &warnings) {
+                    qmlWarnings.append(warnings);
+                });
+
+        QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
+        QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
+        QObject *themeObj = themeComp.createWithInitialProperties({
+            {QStringLiteral("themeManager"), QVariant::fromValue(&themeManager)},
+            {QStringLiteral("appConfig"), QVariant::fromValue(&config)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+        });
+        QVERIFY(themeObj != nullptr);
+
+        appController.updateHeroBannerAccentUrl(QUrl::fromLocalFile(bannerPath).toString());
+        QTRY_VERIFY_WITH_TIMEOUT(appController.hasHeroBannerAccent(), 2000);
+        const QColor extracted = appController.heroBannerAccent();
+        QVERIFY(extracted.red() > extracted.blue() + 40);
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            const QColor ring = themeObj->property("selectionRing").value<QColor>();
+            return ring.red() > ring.blue() + 40;
+        })(), 2000);
+
+        // Open Settings -> Appearance and toggle "Match banner colors" off and back on.
+        QQuickWindow win;
+        win.resize(1280, 832);
+        win.show();
+        win.requestActivate();
+
+        QQmlComponent svComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/SettingsView.qml")));
+        QVERIFY2(svComp.isReady(), qPrintable(svComp.errorString()));
+        auto *svItem = qobject_cast<QQuickItem *>(svComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("config"), QVariant::fromValue(&config)},
+            {QStringLiteral("authManager"), QVariant::fromValue(&auth)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("mpvController"), QVariant::fromValue(&mpvController)},
+            {QStringLiteral("themeManager"), QVariant::fromValue(&themeManager)},
+            {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},
+            {QStringLiteral("activeCategory"), QStringLiteral("appearance")},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+        }));
+        QVERIFY(svItem != nullptr);
+        svItem->setParentItem(win.contentItem());
+        QCoreApplication::processEvents();
+
+        QQuickItem *toggle = nullptr;
+        {
+            QList<QQuickItem *> stack{svItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->objectName() == QLatin1String("dynamicBannerColorsToggle")) {
+                    toggle = cur;
+                    break;
+                }
+                for (QQuickItem *k : cur->childItems()) stack.append(k);
+            }
+        }
+        QVERIFY(toggle != nullptr);
+
+        QMetaObject::invokeMethod(toggle, "toggle");
+        QCOMPARE(config.dynamicBannerColors(), false);
+        QCOMPARE(appController.hasHeroBannerAccent(), false);
+        QTRY_COMPARE_WITH_TIMEOUT(themeObj->property("selectionRing").value<QColor>(),
+                                  QColor(QStringLiteral("#FFFFFF")),
+                                  2000);
+
+        QMetaObject::invokeMethod(toggle, "toggle");
+        QCOMPARE(config.dynamicBannerColors(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            const QColor ring = themeObj->property("selectionRing").value<QColor>();
+            return ring.red() > ring.blue() + 40;
+        })(), 2000);
+
+        delete svItem;
+        delete themeObj;
+        QCOMPARE(qmlWarnings.size(), 0);
+    }
+
+    void verifiesBuiltinPluginOverlaysAndModalKeyCapture() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        // Hold HTTP requests open gently so PlaybackCoordinator stays active during the UI test.
+        QTcpServer holdServer;
+        QVERIFY(holdServer.listen(QHostAddress::LocalHost, 0));
+        QList<QTcpSocket *> heldSockets;
+        connect(&holdServer, &QTcpServer::newConnection, &holdServer, [&]() {
+            while (QTcpSocket *s = holdServer.nextPendingConnection()) {
+                heldSockets.append(s);
+            }
+        });
+
+        Config config(dir.filePath(QStringLiteral("config.json")));
+        config.setServerUrl(QStringLiteral("http://127.0.0.1:%1").arg(holdServer.serverPort()));
+        auto store = std::make_shared<RecordingSecretStore>();
+        AuthManager auth(&config, store);
+        RelayClient client(&config, &auth);
+        MpvController mpvController(&config);
+        PlaybackCoordinator playback(&client, &mpvController);
+        ThumbnailCache thumbCache(dir.filePath(QStringLiteral("thumbnails")));
+        AppController appController(&config, &auth, &client, &playback, &thumbCache);
+        ThemeManager themeManager(&config);
+        PluginManager pluginManager(
+            &config, store, &playback, &mpvController, &appController, &themeManager);
+        pluginManager.setDirectories(
+            PluginManager::defaultBuiltInPluginsDir(),
+            dir.filePath(QStringLiteral("user-plugins")),
+            dir.filePath(QStringLiteral("plugin-data")));
+
+        QQmlEngine engine;
+        QList<QQmlError> qmlWarnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&qmlWarnings](const QList<QQmlError> &warnings) {
+                    qmlWarnings.append(warnings);
+                });
+
+        QQmlComponent themeComp(&engine, QUrl(QStringLiteral("qrc:/relay/theme/ThemeTokens.qml")));
+        QVERIFY2(themeComp.isReady(), qPrintable(themeComp.errorString()));
+        QObject *themeObj = themeComp.createWithInitialProperties({
+            {QStringLiteral("themeManager"), QVariant::fromValue(&themeManager)},
+            {QStringLiteral("appConfig"), QVariant::fromValue(&config)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+        });
+        QVERIFY(themeObj != nullptr);
+
+        QQuickWindow win;
+        win.resize(1280, 832);
+        win.show();
+        win.requestActivate();
+
+        QQmlComponent pvComp(&engine, QUrl(QStringLiteral("qrc:/relay/player/PlayerView.qml")));
+        QVERIFY2(pvComp.isReady(), qPrintable(pvComp.errorString()));
+        auto *pvItem = qobject_cast<QQuickItem *>(pvComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("mpvController"), QVariant::fromValue(&mpvController)},
+            {QStringLiteral("playbackCoordinator"), QVariant::fromValue(&playback)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("rootWindow"), QVariant::fromValue(&win)},
+            {QStringLiteral("themeManager"), QVariant::fromValue(&themeManager)},
+            {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+        }));
+        QVERIFY(pvItem != nullptr);
+        pvItem->setParentItem(win.contentItem());
+
+        PlayRequest req;
+        req.kind = MediaKind::Movie;
+        req.accountId = 1;
+        req.torrentId = 2;
+        req.fileId = 3;
+        req.title = QStringLiteral("Dune: Part Two");
+        req.filename = QStringLiteral("Dune.Part.Two.2024.2160p.WEB-DL.x265-GRP.mkv");
+        req.year = QStringLiteral("2024");
+        req.tmdbId = 693134;
+        playback.startPlayback(req);
+        QTRY_COMPARE(playback.isActive(), true);
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+
+        // Press Ctrl+Shift+U to open SubDL manual search modal overlay via public actions/keybinds
+        pvItem->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QKeyEvent openSubdl(QEvent::KeyPress, Qt::Key_U,
+                           Qt::ControlModifier | Qt::ShiftModifier, QString());
+        QCoreApplication::sendEvent(&win, &openSubdl);
+        QCoreApplication::processEvents();
+
+        QTRY_COMPARE_WITH_TIMEOUT(pvItem->property("modalOverlayActive").toBool(), true, 1500);
+
+        // Verify Escape closes SubDL modal cleanly without emitting exitRequested
+        QSignalSpy exitSpy(pvItem, SIGNAL(exitRequested()));
+        QKeyEvent escPress(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escPress);
+        QKeyEvent escRel(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&win, &escRel);
+        QCoreApplication::processEvents();
+
+        QTRY_COMPARE_WITH_TIMEOUT(pvItem->property("modalOverlayActive").toBool(), false, 1500);
+        QCOMPARE(exitSpy.count(), 0);
+
+        playback.stopPlayback();
+        QCoreApplication::processEvents();
+
+        // Verify Settings -> Plugins & mpv panes render cleanly with new built-in plugins
+        QQmlComponent svComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/SettingsView.qml")));
+        QVERIFY2(svComp.isReady(), qPrintable(svComp.errorString()));
+        auto *svItem = qobject_cast<QQuickItem *>(svComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("config"), QVariant::fromValue(&config)},
+            {QStringLiteral("authManager"), QVariant::fromValue(&auth)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("mpvController"), QVariant::fromValue(&mpvController)},
+            {QStringLiteral("themeManager"), QVariant::fromValue(&themeManager)},
+            {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},
+            {QStringLiteral("activeCategory"), QStringLiteral("plugins")},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+        }));
+        QVERIFY(svItem != nullptr);
+        svItem->setParentItem(win.contentItem());
+        QCoreApplication::processEvents();
+        svItem->setProperty("activeCategory", QStringLiteral("mpv"));
+        QCoreApplication::processEvents();
+
+        delete svItem;
+        delete pvItem;
+        delete themeObj;
+        for (QTcpSocket *s : std::as_const(heldSockets)) {
+            if (s) s->close();
+        }
+        holdServer.close();
         QCOMPARE(qmlWarnings.size(), 0);
     }
 };

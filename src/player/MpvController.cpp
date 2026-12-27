@@ -1,4 +1,5 @@
 #include "player/MpvController.h"
+#include "core/KeybindUtils.h"
 #include "core/Log.h"
 #include "core/MpvConfigResolver.h"
 
@@ -80,56 +81,6 @@ bool mpvMapFlag(const mpv_node_list *list, const char *key, bool fallback = fals
         }
     }
     return fallback;
-}
-
-void mergeScriptOptString(QList<QPair<QString, QString>> &target, const QString &rawList) {
-    auto upsert = [&target](const QString &key, const QString &val) {
-        for (auto &pair : target) {
-            if (pair.first == key) {
-                pair.second = val;
-                return;
-            }
-        }
-        target.append(qMakePair(key, val));
-    };
-
-    bool inSingle = false;
-    bool inDouble = false;
-    QString token;
-    auto flushToken = [&]() {
-        const QString item = token.trimmed();
-        token.clear();
-        const int eq = item.indexOf(QLatin1Char('='));
-        if (eq <= 0) return;
-        const QString key = item.left(eq).trimmed();
-        QString val = item.mid(eq + 1).trimmed();
-        if (val.size() >= 2 &&
-            ((val.front() == QLatin1Char('"') && val.back() == QLatin1Char('"')) ||
-             (val.front() == QLatin1Char('\'') && val.back() == QLatin1Char('\'')))) {
-            val = val.mid(1, val.size() - 2);
-        }
-        if (!key.isEmpty()) upsert(key, val);
-    };
-
-    for (int i = 0; i < rawList.size(); ++i) {
-        const QChar c = rawList.at(i);
-        if (inDouble && c == QLatin1Char('\\') && i + 1 < rawList.size()) {
-            token.append(rawList.at(++i));
-            continue;
-        }
-        if (c == QLatin1Char('\'') && !inDouble) {
-            inSingle = !inSingle;
-            token.append(c);
-        } else if (c == QLatin1Char('"') && !inSingle) {
-            inDouble = !inDouble;
-            token.append(c);
-        } else if (c == QLatin1Char(',') && !inSingle && !inDouble) {
-            flushToken();
-        } else {
-            token.append(c);
-        }
-    }
-    flushToken();
 }
 
 }
@@ -263,44 +214,29 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
         lastInitMode_ = mode;
         lastInitCustomPath_ = customPath;
     }
+    resolvedConfig_ = resolved;
     configWarnings_ = resolved.warnings;
     if (!initialSetup && config_ &&
-        (config_->mpvConfigMode() != lastInitMode_ || config_->mpvCustomConfigPath() != lastInitCustomPath_)) {
+        (config_->mpvConfigMode() != lastInitMode_ ||
+         config_->mpvCustomConfigPath() != lastInitCustomPath_)) {
         configWarnings_.append(
-            QStringLiteral("Config mode/path change will take effect once playback stops."));
+            QStringLiteral("mpv config mode or custom path change will take effect once playback stops."));
     }
     loadedConfigFiles_ = resolved.loadedFiles;
-    inputBindings_ = resolved.inputBindings;
     effectiveConfigOptions_.clear();
 
-    bool autoLoadsScripts = false;
-    bool hasConfigDir = false;
-    QList<QPair<QString, QString>> mergedScriptOpts = resolved.scriptOpts;
-    bool hasScriptOptsOption = !mergedScriptOpts.isEmpty();
-
     for (const auto &opt : resolved.options) {
-        if (opt.key == QLatin1String("load-scripts") && opt.value == QLatin1String("yes")) {
-            autoLoadsScripts = true;
-        } else if (opt.key == QLatin1String("config-dir") && !opt.value.isEmpty()) {
-            hasConfigDir = true;
-        }
         QVariantMap row;
         row.insert(QStringLiteral("key"), opt.key);
         row.insert(QStringLiteral("value"), opt.value);
         row.insert(QStringLiteral("source"), opt.source);
         effectiveConfigOptions_.append(row);
 
-        if (opt.key == QLatin1String("script-opts") ||
-            opt.key == QLatin1String("script-opts-append") ||
-            opt.key == QLatin1String("script-opts-add")) {
-            hasScriptOptsOption = true;
-            mergeScriptOptString(mergedScriptOpts, opt.value);
-            continue;
-        }
-
         if (!initialSetup && (opt.key == QLatin1String("vo") || opt.key == QLatin1String("osc") ||
-                              opt.key == QLatin1String("config-dir") || opt.key == QLatin1String("config") ||
-                              opt.key == QLatin1String("load-scripts") || opt.key == QLatin1String("input-conf"))) {
+                              opt.key == QLatin1String("osd-bar") || opt.key == QLatin1String("osd-level") ||
+                              opt.key == QLatin1String("load-scripts") ||
+                              opt.key == QLatin1String("input-default-bindings") ||
+                              opt.key == QLatin1String("input-conf"))) {
             continue;
         }
 
@@ -316,76 +252,6 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
         }
     }
 
-    if (hasScriptOptsOption && !mergedScriptOpts.isEmpty()) {
-        QList<QByteArray> keyUtf8;
-        QList<QByteArray> valUtf8;
-        QList<char *> keys;
-        QList<mpv_node> values;
-        keyUtf8.reserve(mergedScriptOpts.size());
-        valUtf8.reserve(mergedScriptOpts.size());
-        keys.reserve(mergedScriptOpts.size());
-        values.reserve(mergedScriptOpts.size());
-        for (const auto &pair : mergedScriptOpts) {
-            keyUtf8.append(pair.first.toUtf8());
-            valUtf8.append(pair.second.toUtf8());
-            keys.append(keyUtf8.last().data());
-            mpv_node vn{};
-            vn.format = MPV_FORMAT_STRING;
-            vn.u.string = valUtf8.last().data();
-            values.append(vn);
-        }
-        mpv_node_list mapList{};
-        mapList.num = static_cast<int>(values.size());
-        mapList.keys = keys.data();
-        mapList.values = values.data();
-
-        mpv_node mapNode{};
-        mapNode.format = MPV_FORMAT_NODE_MAP;
-        mapNode.u.list = &mapList;
-        const int rc = initialSetup ? mpv_set_option(mpv_, "script-opts", MPV_FORMAT_NODE, &mapNode)
-                                    : mpv_set_property(mpv_, "script-opts", MPV_FORMAT_NODE, &mapNode);
-        if (rc < 0) {
-            const QString warn = QStringLiteral("mpv rejected script-opts: %1")
-                                     .arg(QString::fromUtf8(mpv_error_string(rc)));
-            configWarnings_.append(warn);
-            qCWarning(relayMpv) << warn;
-        }
-    }
-
-    // Load discovered scripts explicitly with load-scripts=no so libmpv (where config=no
-    // disables auto-discovery) loads them once and never double-loads them.
-    if (initialSetup && !resolved.scriptPaths.isEmpty()) {
-        if (autoLoadsScripts && hasConfigDir) {
-            mpv_set_option_string(mpv_, "load-scripts", "no");
-        }
-        QList<QByteArray> utf8Paths;
-        utf8Paths.reserve(resolved.scriptPaths.size());
-        QList<mpv_node> childNodes;
-        childNodes.reserve(resolved.scriptPaths.size());
-        for (const QString &sp : resolved.scriptPaths) {
-            utf8Paths.append(sp.toUtf8());
-            mpv_node n{};
-            n.format = MPV_FORMAT_STRING;
-            n.u.string = utf8Paths.last().data();
-            childNodes.append(n);
-        }
-        mpv_node_list arrList{};
-        arrList.num = static_cast<int>(childNodes.size());
-        arrList.values = childNodes.data();
-        arrList.keys = nullptr;
-
-        mpv_node arrNode{};
-        arrNode.format = MPV_FORMAT_NODE_ARRAY;
-        arrNode.u.list = &arrList;
-        const int rc = mpv_set_option(mpv_, "scripts", MPV_FORMAT_NODE, &arrNode);
-        if (rc < 0) {
-            const QString warn = QStringLiteral("mpv rejected user scripts: %1")
-                                     .arg(QString::fromUtf8(mpv_error_string(rc)));
-            configWarnings_.append(warn);
-            qCWarning(relayMpv) << warn;
-        }
-    }
-
     if (osdTheme_.has_value()) {
         applyOsdThemeInternal();
     }
@@ -395,8 +261,6 @@ void MpvController::applyResolvedConfig(bool initialSetup) {
 
 void MpvController::applyOsdThemeInternal() {
     if (!handle() || !osdTheme_.has_value()) return;
-    // Let user mpv config and custom Lua scripts control their own OSD UI in SystemMpvDir mode.
-    if (lastInitMode_ == relay::core::MpvConfigMode::SystemMpvDir) return;
     const OsdThemeState &st = *osdTheme_;
     const double dpr = std::max(1.0, st.devicePixelRatio);
 
@@ -449,7 +313,8 @@ void MpvController::reloadConfig() {
         config_ ? config_->mpvConfigMode() : relay::core::MpvConfigMode::Builtin;
     const QString nextCustomPath = config_ ? config_->mpvCustomConfigPath() : QString();
 
-    const bool initTimeChanged = (nextMode != lastInitMode_ || nextCustomPath != lastInitCustomPath_);
+    const bool initTimeChanged =
+        (nextMode != lastInitMode_ || nextCustomPath != lastInitCustomPath_);
     bool isIdle = true;
     if (mpv_) {
         int idleFlag = 1;
@@ -725,71 +590,7 @@ void MpvController::cycleAspectRatio() {
 }
 
 QString MpvController::qtKeyToMpvKey(int qtKey, int qtModifiers, const QString &text) {
-#ifdef Q_OS_MACOS
-    // Without Qt::AA_MacDontSwapCtrlAndMeta, macOS reports physical Control as Qt::MetaModifier.
-    const bool hasCtrl = (qtModifiers & (Qt::ControlModifier | Qt::MetaModifier)) != 0;
-#else
-    const bool hasCtrl = (qtModifiers & Qt::ControlModifier) != 0;
-#endif
-    QString keyName;
-    bool isSpecialKey = true;
-    switch (qtKey) {
-    case Qt::Key_Space:     keyName = QStringLiteral("SPACE"); break;
-    case Qt::Key_Return:
-    case Qt::Key_Enter:     keyName = QStringLiteral("ENTER"); break;
-    case Qt::Key_Backspace: keyName = QStringLiteral("BS"); break;
-    case Qt::Key_Tab:       keyName = QStringLiteral("TAB"); break;
-    case Qt::Key_Escape:    keyName = QStringLiteral("ESC"); break;
-    case Qt::Key_Delete:    keyName = QStringLiteral("DEL"); break;
-    case Qt::Key_Insert:    keyName = QStringLiteral("INS"); break;
-    case Qt::Key_Home:      keyName = QStringLiteral("HOME"); break;
-    case Qt::Key_End:       keyName = QStringLiteral("END"); break;
-    case Qt::Key_PageUp:    keyName = QStringLiteral("PGUP"); break;
-    case Qt::Key_PageDown:  keyName = QStringLiteral("PGDWN"); break;
-    case Qt::Key_Left:      keyName = QStringLiteral("LEFT"); break;
-    case Qt::Key_Right:     keyName = QStringLiteral("RIGHT"); break;
-    case Qt::Key_Up:        keyName = QStringLiteral("UP"); break;
-    case Qt::Key_Down:      keyName = QStringLiteral("DOWN"); break;
-    default:
-        isSpecialKey = false;
-        if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F12) {
-            isSpecialKey = true;
-            keyName = QStringLiteral("F%1").arg(qtKey - Qt::Key_F1 + 1);
-        } else if (!text.isEmpty() && text.at(0).isPrint()) {
-            const QChar ch = text.at(0);
-            if (hasCtrl || (qtModifiers & Qt::AltModifier)) {
-                keyName = (qtModifiers & Qt::ShiftModifier) ? ch.toUpper() : ch.toLower();
-            } else {
-                return text;
-            }
-        } else if (qtKey >= Qt::Key_A && qtKey <= Qt::Key_Z) {
-            const QChar base(static_cast<ushort>('a' + (qtKey - Qt::Key_A)));
-            keyName = (qtModifiers & Qt::ShiftModifier) ? base.toUpper() : base;
-        }
-        break;
-    }
-
-    if (keyName.isEmpty()) return {};
-
-    QStringList parts;
-    if (hasCtrl) parts << QStringLiteral("Ctrl");
-    if (qtModifiers & Qt::AltModifier) parts << QStringLiteral("Alt");
-    if ((qtModifiers & Qt::ShiftModifier) && isSpecialKey) {
-        parts << QStringLiteral("Shift");
-    }
-    parts << keyName;
-    return parts.join(QLatin1Char('+'));
-}
-
-bool MpvController::hasExplicitInputBinding(int qtKey, int qtModifiers, const QString &text) const {
-    const QString keyName = qtKeyToMpvKey(qtKey, qtModifiers, text);
-    if (keyName.isEmpty()) return false;
-    for (const QString &binding : inputBindings_) {
-        if (binding.compare(keyName, Qt::CaseInsensitive) == 0) {
-            return true;
-        }
-    }
-    return false;
+    return relay::core::KeybindUtils::qtEventToMpvKey(qtKey, qtModifiers, text);
 }
 
 bool MpvController::handleKeyInput(int qtKey, int qtModifiers, const QString &text) {
@@ -798,16 +599,13 @@ bool MpvController::handleKeyInput(int qtKey, int qtModifiers, const QString &te
     const QString mpvKey = qtKeyToMpvKey(qtKey, qtModifiers, text);
     if (mpvKey.isEmpty()) return false;
 
-    // Protect embedded libmpv from built-in quit bindings unless explicitly bound by user input.conf.
-    if (!hasExplicitInputBinding(qtKey, qtModifiers, text)) {
-        static const QSet<QString> kBlockedBuiltins = {
-            QStringLiteral("q"),     QStringLiteral("Q"),
-            QStringLiteral("ESC"),   QStringLiteral("Ctrl+c"),
-            QStringLiteral("POWER"), QStringLiteral("CLOSE_WIN"),
-        };
-        if (kBlockedBuiltins.contains(mpvKey)) {
-            return false;
-        }
+    static const QSet<QString> kBlockedBuiltins = {
+        QStringLiteral("q"),     QStringLiteral("Q"),
+        QStringLiteral("ESC"),   QStringLiteral("Ctrl+c"),
+        QStringLiteral("POWER"), QStringLiteral("CLOSE_WIN"),
+    };
+    if (kBlockedBuiltins.contains(mpvKey)) {
+        return false;
     }
 
     const QByteArray keyUtf8 = mpvKey.toUtf8();
@@ -844,12 +642,37 @@ void MpvController::setSubVisible(bool visible) {
     mpv_set_property_async(h, 0, "sub-visibility", MPV_FORMAT_FLAG, &flag);
 }
 
-void MpvController::addExternalSubtitle(const QString &filePath) {
+void MpvController::addExternalSubtitle(const QString &filePath,
+                                        const QString &title,
+                                        const QString &lang) {
     mpv_handle *h = handle();
     if (!h || filePath.isEmpty()) return;
     const QByteArray pathUtf8 = filePath.toUtf8();
-    const char *args[] = {"sub-add", pathUtf8.constData(), "select", nullptr};
-    mpv_command_async(h, 0, args);
+    const QByteArray titleUtf8 = title.trimmed().toUtf8();
+    const QByteArray langUtf8 = lang.trimmed().toUtf8();
+    if (!langUtf8.isEmpty()) {
+        const char *args[] = {
+            "sub-add",
+            pathUtf8.constData(),
+            "select",
+            titleUtf8.isEmpty() ? "" : titleUtf8.constData(),
+            langUtf8.constData(),
+            nullptr,
+        };
+        mpv_command_async(h, 0, args);
+    } else if (!titleUtf8.isEmpty()) {
+        const char *args[] = {
+            "sub-add",
+            pathUtf8.constData(),
+            "select",
+            titleUtf8.constData(),
+            nullptr,
+        };
+        mpv_command_async(h, 0, args);
+    } else {
+        const char *args[] = {"sub-add", pathUtf8.constData(), "select", nullptr};
+        mpv_command_async(h, 0, args);
+    }
 }
 
 QVariantMap MpvController::captureScreenshot(const QString &filePath, bool includeSubtitles) {
@@ -936,7 +759,11 @@ void MpvController::drainEvents() {
             }
             break;
         }
-        case MPV_EVENT_PROPERTY_CHANGE: {
+        case MPV_EVENT_PROPERTY_CHANGE:
+        case MPV_EVENT_GET_PROPERTY_REPLY: {
+            if (event->event_id == MPV_EVENT_GET_PROPERTY_REPLY && event->error < 0) {
+                break;
+            }
             const auto *prop = static_cast<mpv_event_property *>(event->data);
             if (prop) {
                 handlePropertyChange(event->reply_userdata, prop->format, prop->data);

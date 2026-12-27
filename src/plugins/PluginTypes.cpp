@@ -46,16 +46,26 @@ QString canonicalizePath(const QString &absPath) {
 QString resolveContainedPath(const QString &rootDir, const QString &relativePath) {
     if (rootDir.isEmpty() || relativePath.isEmpty()) return {};
     if (QFileInfo(relativePath).isAbsolute()) return {};
+    return resolveContainedAbsoluteOrRelativePath(rootDir, relativePath, false);
+}
+
+QString resolveContainedAbsoluteOrRelativePath(const QString &rootDir,
+                                               const QString &candidatePath,
+                                               bool allowRootSelf) {
+    if (rootDir.isEmpty() || candidatePath.isEmpty()) return {};
 
     const QDir root(rootDir);
     const QString base = canonicalizePath(root.absolutePath());
     if (base.isEmpty()) return {};
 
-    const QString joined = QDir::cleanPath(root.filePath(relativePath));
+    const QFileInfo candInfo(candidatePath);
+    const QString joined = candInfo.isAbsolute()
+        ? QDir::cleanPath(candidatePath)
+        : QDir::cleanPath(root.filePath(candidatePath));
     const QString targetPath = canonicalizePath(joined);
     if (targetPath.isEmpty()) return {};
 
-    if (targetPath == base) return {};
+    if (targetPath == base) return allowRootSelf ? targetPath : QString();
     const QString prefix = base.endsWith(QLatin1Char('/')) ? base : (base + QLatin1Char('/'));
     if (targetPath.startsWith(prefix)) {
         return targetPath;

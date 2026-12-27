@@ -168,7 +168,7 @@ Item {
                     height: parent.height
                     width: parent.width * Math.max(0.0, Math.min(1.0, root.progressPercent / 100.0))
                     radius: 2
-                    color: theme.accent
+                    color: theme.usingHeroAccent ? theme.selectionRing : theme.accent
                 }
             }
         }
@@ -177,7 +177,11 @@ Item {
             anchors.fill: parent
             radius: theme.radiusPoster
             color: "transparent"
-            border.color: root.keyboardFocused ? "#FFFFFF" : (hoverArea.containsMouse ? "#B0FFFFFF" : "#1FFFFFFF")
+            border.color: root.keyboardFocused
+                          ? theme.selectionRing
+                          : (hoverArea.containsMouse
+                             ? Qt.rgba(theme.selectionRing.r, theme.selectionRing.g, theme.selectionRing.b, 0.72)
+                             : "#1FFFFFFF")
             border.width: root.keyboardFocused ? 3 : (hoverArea.containsMouse ? 2 : 1)
             Behavior on border.color { ColorAnimation { duration: theme.animFast } }
         }

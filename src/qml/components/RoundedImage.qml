@@ -9,6 +9,7 @@ Item {
     property bool asynchronous: true
     property bool cache: true
     property size sourceSize: Qt.size(0, 0)
+    property int verticalAlignment: Image.AlignVCenter
 
     readonly property bool useMask: root.radius > 0 && String(root.source).indexOf("image://thumb/r=") !== 0
 
@@ -17,6 +18,7 @@ Item {
         anchors.fill: parent
         source: root.source
         fillMode: root.fillMode
+        verticalAlignment: root.verticalAlignment
         asynchronous: root.asynchronous
         cache: root.cache
         sourceSize: root.sourceSize

@@ -36,6 +36,10 @@ add_library(relay_core STATIC
   src/core/SecretStore.cpp
   src/core/Config.h
   src/core/Config.cpp
+  src/core/KeybindUtils.h
+  src/core/KeybindUtils.cpp
+  src/core/KeybindConflictDetector.h
+  src/core/KeybindConflictDetector.cpp
   src/core/MpvConfigResolver.h
   src/core/MpvConfigResolver.cpp
   src/core/PlaybackState.h
@@ -137,6 +141,11 @@ if(RELAY_BUILD_APP AND Qt6Gui_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOU
         src/qml/views/MovieDetailsView.qml
         src/qml/views/ShowDetailsView.qml
         src/qml/views/SettingsView.qml
+        src/qml/views/settings/SettingsAccountPane.qml
+        src/qml/views/settings/SettingsMpvPane.qml
+        src/qml/views/settings/SettingsKeybindsPane.qml
+        src/qml/views/settings/SettingsAppearancePane.qml
+        src/qml/views/settings/SettingsPluginsPane.qml
         src/qml/player/PlayerView.qml
         src/qml/player/PlayerOsd.qml
     )

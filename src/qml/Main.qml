@@ -36,6 +36,7 @@ ApplicationWindow {
         id: theme
         themeManager: ctxThemeManager
         appConfig: ctxConfig
+        appController: ctxApp
         onUiScaleChanged: {
             if (!rootWindow.uiScaleHudReady) {
                 rootWindow.uiScaleHudReady = true;
@@ -45,8 +46,17 @@ ApplicationWindow {
         }
     }
 
+    readonly property string effectiveHeroColorUrl:
+        (ctxAuth.authenticated && !playerView.active &&
+         rootWindow.subPage === "" && rootWindow.activeTab !== "settings")
+        ? browseView.activeHeroImageUrl
+        : ""
+
+    onEffectiveHeroColorUrlChanged: ctxApp.updateHeroBannerAccentUrl(effectiveHeroColorUrl)
+
     Component.onCompleted: {
         uiScaleHudReady = true;
+        ctxApp.updateHeroBannerAccentUrl(effectiveHeroColorUrl);
     }
 
     Rectangle {
@@ -398,12 +408,22 @@ ApplicationWindow {
             opacity: shown ? 1.0 : 0.0
             visible: opacity > 0.01
             anchors.top: parent.top
-            anchors.topMargin: (rootWindow.macTitlebarOverlay && rootWindow.width < 660) ? 38 : 12
+            anchors.topMargin: ((rootWindow.macTitlebarOverlay && rootWindow.width < 660) ? 38 : 12) - (topNav.compactHeight ? 4 : 0)
             anchors.horizontalCenter: parent.horizontalCenter
             z: 50
             theme: theme
             activeTab: rootWindow.activeTab
+            splitEligible: rootWindow.subPage === "" && rootWindow.activeTab !== "settings" && browseView.showingHero
+            scrolled: rootWindow.activeTab === "settings" || browseView.navScrolled
             refreshing: ctxApp.loadingLibrary
+
+            Behavior on anchors.topMargin {
+                SpringAnimation {
+                    spring: 3.8
+                    damping: 0.34
+                    epsilon: 0.25
+                }
+            }
             onTabSelected: function(tabId) {
                 rootWindow.switchTab(tabId);
             }

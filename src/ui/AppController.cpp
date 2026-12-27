@@ -1,9 +1,16 @@
 #include "ui/AppController.h"
+#include "player/MpvController.h"
 
 #include <QEvent>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QKeyEvent>
+#include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QRandomGenerator>
+#include <QRunnable>
+#include <QThreadPool>
 #include <QUrl>
 #include <QWheelEvent>
 
@@ -85,6 +92,11 @@ QVariantMap makeShowSlideMap(const relay::core::TvShowSummary &s) {
 
 }
 
+struct AppController::HeroExtractorState {
+    QMutex mutex;
+    AppController *owner = nullptr;
+};
+
 AppController::AppController(relay::core::Config *config,
                              relay::core::AuthManager *auth,
                              relay::core::RelayClient *client,
@@ -92,16 +104,42 @@ AppController::AppController(relay::core::Config *config,
                              relay::core::ThumbnailCache *thumbnailCache,
                              QObject *parent)
     : QObject(parent)
+    , heroExtractorState_(std::make_shared<HeroExtractorState>())
     , config_(config)
     , auth_(auth)
     , client_(client)
     , playback_(playback)
     , thumbnailCache_(thumbnailCache) {
+    heroExtractorState_->owner = this;
     if (!thumbnailCache_) {
         thumbnailCache_ = new relay::core::ThumbnailCache(relay::core::ThumbnailCache::defaultThumbnailsDir(),
                                                           nullptr,
                                                           this);
     }
+
+    if (config_) {
+        connect(config_, &relay::core::Config::dynamicBannerColorsChanged, this, [this]() {
+            if (!config_->dynamicBannerColors()) {
+                if (hasHeroBannerAccent_) {
+                    hasHeroBannerAccent_ = false;
+                    emit heroBannerAccentChanged();
+                }
+            } else if (!activeHeroAccentUrl_.isEmpty()) {
+                updateHeroBannerAccentUrl(activeHeroAccentUrl_);
+            }
+        });
+    }
+
+    connect(thumbnailCache_, &relay::core::ThumbnailCache::thumbnailReady, this,
+            [this](quint64 requestId, bool ok, const QString &localPath, const QString &) {
+                if (!pendingHeroThumbRequests_.contains(requestId)) return;
+                const auto entry = pendingHeroThumbRequests_.take(requestId);
+                if (!ok || localPath.isEmpty()) {
+                    inFlightHeroExtractions_.remove(entry.first);
+                    return;
+                }
+                decodeHeroAccentFile(entry.first, localPath, entry.second);
+            });
 
     toastTimer_.setSingleShot(true);
     toastTimer_.setInterval(4000);
@@ -219,6 +257,10 @@ void AppController::refreshLibrary(bool manual) {
     client_->fetchContinueWatching();
     client_->fetchMovies();
     client_->fetchTvShows();
+}
+
+void AppController::setMpvController(relay::player::MpvController *mpv) {
+    mpvController_ = mpv;
 }
 
 void AppController::adjustUiScale(double delta) {
@@ -347,7 +389,32 @@ void AppController::playMovieVersion(int accountId,
     req.torrentId = torrentId;
     req.fileId = fileId;
     req.title = title;
+    req.year = year;
     req.subtitle = year;
+
+    for (const auto &group : moviesModel_.allGroups()) {
+        for (const auto &ver : group.versions) {
+            if (ver.accountId == accountId && ver.torrentId == torrentId && ver.fileId == fileId) {
+                req.filename = ver.filename;
+                if (req.year.isEmpty()) req.year = ver.year;
+                req.tmdbId = ver.tmdbId > 0 ? ver.tmdbId : group.tmdbId;
+                break;
+            }
+        }
+        if (!req.filename.isEmpty()) break;
+    }
+    if (req.filename.isEmpty() || req.year.isEmpty()) {
+        for (const auto &cw : continueWatchingModel_.items()) {
+            if (cw.accountId == accountId && cw.torrentId == torrentId && cw.fileId == fileId) {
+                if (req.filename.isEmpty()) req.filename = cw.filename;
+                if (req.year.isEmpty()) req.year = cw.year;
+                break;
+            }
+        }
+    }
+    if (req.subtitle.isEmpty() && !req.year.isEmpty()) {
+        req.subtitle = req.year;
+    }
     playback_->startPlayback(req);
 }
 
@@ -372,6 +439,36 @@ void AppController::playEpisode(int accountId,
                        .arg(seasonNumber, 2, 10, QLatin1Char('0'))
                        .arg(episodeNumber, 2, 10, QLatin1Char('0'))
                        .arg(episodeTitle.isEmpty() ? QString() : QStringLiteral(" · ") + episodeTitle);
+
+    const auto &details = episodesModel_.showDetails();
+    if (details.tmdbId > 0 && details.showTitle.compare(showTitle, Qt::CaseInsensitive) == 0) {
+        req.tmdbId = details.tmdbId;
+    }
+    for (const auto &season : details.seasons) {
+        for (const auto &ep : season.episodes) {
+            if (ep.accountId == accountId && ep.torrentId == torrentId && ep.fileId == fileId) {
+                req.filename = ep.filename;
+                break;
+            }
+        }
+        if (!req.filename.isEmpty()) break;
+    }
+    for (const auto &show : tvShowsModel_.allShows()) {
+        if (show.showTitle.compare(showTitle, Qt::CaseInsensitive) == 0) {
+            if (req.tmdbId == 0 && show.tmdbId > 0) req.tmdbId = show.tmdbId;
+            if (req.year.isEmpty() && !show.startYear.isEmpty()) req.year = show.startYear;
+            break;
+        }
+    }
+    if (req.filename.isEmpty() || req.year.isEmpty()) {
+        for (const auto &cw : continueWatchingModel_.items()) {
+            if (cw.accountId == accountId && cw.torrentId == torrentId && cw.fileId == fileId) {
+                if (req.filename.isEmpty()) req.filename = cw.filename;
+                if (req.year.isEmpty()) req.year = cw.year;
+                break;
+            }
+        }
+    }
     playback_->startPlayback(req);
 }
 
@@ -389,7 +486,14 @@ void AppController::playContinueWatching(int accountId,
                     showTitle.isEmpty() ? title : showTitle,
                     seasonNumber, episodeNumber, episodeTitle);
     } else if (mediaType == QLatin1String("movie")) {
-        playMovieVersion(accountId, torrentId, fileId, title, QString());
+        QString cwYear;
+        for (const auto &cw : continueWatchingModel_.items()) {
+            if (cw.accountId == accountId && cw.torrentId == torrentId && cw.fileId == fileId) {
+                cwYear = cw.year;
+                break;
+            }
+        }
+        playMovieVersion(accountId, torrentId, fileId, title, cwYear);
     } else {
         relay::core::PlayRequest req;
         req.kind = relay::core::MediaKind::Other;
@@ -397,6 +501,13 @@ void AppController::playContinueWatching(int accountId,
         req.torrentId = torrentId;
         req.fileId = fileId;
         req.title = title;
+        for (const auto &cw : continueWatchingModel_.items()) {
+            if (cw.accountId == accountId && cw.torrentId == torrentId && cw.fileId == fileId) {
+                req.filename = cw.filename;
+                req.year = cw.year;
+                break;
+            }
+        }
         playback_->startPlayback(req);
     }
 }
@@ -540,6 +651,223 @@ void AppController::clearLibraryState() {
     emit selectedShowChanged();
     emit homeAndHeroChanged();
     emit loadingLibraryChanged();
+}
+
+AppController::~AppController() {
+    if (heroExtractorState_) {
+        QMutexLocker locker(&heroExtractorState_->mutex);
+        heroExtractorState_->owner = nullptr;
+    }
+}
+
+QColor AppController::extractAccentFromImage(const QImage &src) {
+    if (src.isNull()) return {};
+    const QImage scaled = src.scaled(48, 27, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                              .convertToFormat(QImage::Format_RGBA8888);
+    if (scaled.isNull()) return {};
+
+    constexpr int kBinCount = 24;
+    double binWeights[kBinCount]{};
+    double binSin[kBinCount]{};
+    double binCos[kBinCount]{};
+    double binSat[kBinCount]{};
+
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kDegToRad = kPi / 180.0;
+    constexpr double kRadToDeg = 180.0 / kPi;
+
+    for (int y = 0; y < scaled.height(); ++y) {
+        const uchar *row = scaled.constScanLine(y);
+        for (int x = 0; x < scaled.width(); ++x) {
+            const uchar r = row[x * 4 + 0];
+            const uchar g = row[x * 4 + 1];
+            const uchar b = row[x * 4 + 2];
+            const uchar a = row[x * 4 + 3];
+            if (a < 128) continue;
+
+            const double rn = r / 255.0;
+            const double gn = g / 255.0;
+            const double bn = b / 255.0;
+            const double maxC = std::max({rn, gn, bn});
+            const double minC = std::min({rn, gn, bn});
+            const double l = (maxC + minC) * 0.5;
+            if (maxC == minC || l < 0.08 || l > 0.92) continue;
+
+            const double d = maxC - minC;
+            const double s = l > 0.5 ? d / (2.0 - maxC - minC) : d / (maxC + minC);
+            if (s < 0.12) continue;
+
+            double h = 0.0;
+            if (maxC == rn) {
+                h = (gn - bn) / d + (gn < bn ? 6.0 : 0.0);
+            } else if (maxC == gn) {
+                h = (bn - rn) / d + 2.0;
+            } else {
+                h = (rn - gn) / d + 4.0;
+            }
+            h *= 60.0;
+
+            const double lightFactor = 1.0 - std::abs(l - 0.5) * 1.4;
+            const double weight = s * s * std::max(0.15, lightFactor);
+            const int bin = static_cast<int>(std::floor(h / (360.0 / kBinCount))) % kBinCount;
+            const double rad = h * kDegToRad;
+
+            binWeights[bin] += weight;
+            binSin[bin] += std::sin(rad) * weight;
+            binCos[bin] += std::cos(rad) * weight;
+            binSat[bin] += s * weight;
+        }
+    }
+
+    int bestBin = -1;
+    double bestScore = 0.0;
+    for (int b = 0; b < kBinCount; ++b) {
+        const int prev = (b - 1 + kBinCount) % kBinCount;
+        const int next = (b + 1) % kBinCount;
+        const double score = binWeights[b] + 0.35 * (binWeights[prev] + binWeights[next]);
+        if (score > bestScore) {
+            bestScore = score;
+            bestBin = b;
+        }
+    }
+
+    if (bestBin == -1 || bestScore < 0.6) {
+        return QColor(0xd4, 0xd4, 0xd8);
+    }
+
+    const int neighbors[3] = {
+        (bestBin - 1 + kBinCount) % kBinCount,
+        bestBin,
+        (bestBin + 1) % kBinCount,
+    };
+    double totalWeight = 0.0;
+    double sumSin = 0.0;
+    double sumCos = 0.0;
+    double sumSat = 0.0;
+    for (int bin : neighbors) {
+        totalWeight += binWeights[bin];
+        sumSin += binSin[bin];
+        sumCos += binCos[bin];
+        sumSat += binSat[bin];
+    }
+
+    const double hueDeg = std::fmod(std::atan2(sumSin, sumCos) * kRadToDeg + 360.0, 360.0);
+    const double avgSat = totalWeight > 0.0 ? sumSat / totalWeight : 0.45;
+    const double sat = std::clamp(avgSat * 1.05, 0.50, 0.78);
+    QColor out;
+    out.setHslF(static_cast<float>(hueDeg / 360.0), static_cast<float>(sat), 0.66f);
+    return out.toRgb();
+}
+
+void AppController::updateHeroBannerAccentUrl(const QString &url) {
+    const QString trimmed = url.trimmed();
+    activeHeroAccentUrl_ = trimmed;
+
+    if (trimmed.isEmpty() || (config_ && !config_->dynamicBannerColors())) {
+        if (hasHeroBannerAccent_) {
+            hasHeroBannerAccent_ = false;
+            emit heroBannerAccentChanged();
+        }
+        return;
+    }
+
+    if (heroAccentCache_.contains(trimmed)) {
+        cacheAndApplyHeroAccent(trimmed, heroAccentCache_.value(trimmed), true);
+        return;
+    }
+
+    requestHeroAccentExtraction(trimmed, true);
+}
+
+void AppController::preloadHeroBannerAccentUrl(const QString &url) {
+    const QString trimmed = url.trimmed();
+    if (trimmed.isEmpty() || (config_ && !config_->dynamicBannerColors())) return;
+    if (heroAccentCache_.contains(trimmed)) return;
+    requestHeroAccentExtraction(trimmed, false);
+}
+
+void AppController::requestHeroAccentExtraction(const QString &url, bool applyIfActive) {
+    if (inFlightHeroExtractions_.contains(url)) return;
+
+    const QUrl parsed(url);
+    if (!parsed.isValid() || parsed.isEmpty()) return;
+
+    if (parsed.isLocalFile()) {
+        inFlightHeroExtractions_.insert(url);
+        decodeHeroAccentFile(url, parsed.toLocalFile(), applyIfActive);
+        return;
+    }
+
+    if (!thumbnailCache_) return;
+    const QString cachedPath = thumbnailCache_->cachedFilePath(parsed);
+    if (!cachedPath.isEmpty()) {
+        inFlightHeroExtractions_.insert(url);
+        decodeHeroAccentFile(url, cachedPath, applyIfActive);
+        return;
+    }
+
+    if (parsed.scheme() == QLatin1String("http") || parsed.scheme() == QLatin1String("https")) {
+        inFlightHeroExtractions_.insert(url);
+        const quint64 reqId = thumbnailCache_->nextRequestId();
+        pendingHeroThumbRequests_.insert(reqId, qMakePair(url, applyIfActive));
+        thumbnailCache_->requestThumbnail(reqId, parsed);
+    }
+}
+
+void AppController::decodeHeroAccentFile(const QString &url, const QString &localPath, bool applyIfActive) {
+    auto state = heroExtractorState_;
+    auto *task = QRunnable::create([state, url, localPath, applyIfActive]() {
+        QImageReader reader(localPath);
+        reader.setAutoTransform(true);
+        const QSize orig = reader.size();
+        if (orig.isValid() && (orig.width() > 300 || orig.height() > 300)) {
+            reader.setScaledSize(orig.scaled(QSize(300, 300), Qt::KeepAspectRatio));
+        }
+        const QImage img = reader.read();
+        const QColor accent = extractAccentFromImage(img);
+
+        QMutexLocker locker(&state->mutex);
+        if (!state->owner) return;
+        AppController *owner = state->owner;
+        QMetaObject::invokeMethod(
+            owner,
+            [state, url, accent, applyIfActive]() {
+                QMutexLocker inner(&state->mutex);
+                if (!state->owner) return;
+                AppController *target = state->owner;
+                inner.unlock();
+                target->cacheAndApplyHeroAccent(url, accent, applyIfActive);
+            },
+            Qt::QueuedConnection);
+    });
+    QThreadPool::globalInstance()->start(task);
+}
+
+void AppController::cacheAndApplyHeroAccent(const QString &url, const QColor &color, bool applyIfActive) {
+    inFlightHeroExtractions_.remove(url);
+    if (!color.isValid()) return;
+
+    if (!heroAccentCache_.contains(url)) {
+        if (heroAccentCacheOrder_.size() >= 60) {
+            const QString oldest = heroAccentCacheOrder_.takeFirst();
+            heroAccentCache_.remove(oldest);
+        }
+        heroAccentCacheOrder_.append(url);
+    }
+    heroAccentCache_.insert(url, color);
+
+    if ((!applyIfActive && activeHeroAccentUrl_ != url) ||
+        activeHeroAccentUrl_ != url ||
+        (config_ && !config_->dynamicBannerColors())) {
+        return;
+    }
+
+    const bool changed = !hasHeroBannerAccent_ || heroBannerAccent_ != color;
+    heroBannerAccent_ = color;
+    hasHeroBannerAccent_ = true;
+    if (changed) {
+        emit heroBannerAccentChanged();
+    }
 }
 
 }

@@ -15,6 +15,8 @@ Item {
 
     property bool osdVisible: true
     property string activeSidebarId: ""
+    property bool modalOverlayActive: false
+    property bool _ignoreNextEscapeRelease: false
     readonly property bool active: playbackCoordinator ? playbackCoordinator.active : false
     readonly property string customOsdSource: themeManager ? themeManager.customOsdUrl : ""
 
@@ -60,8 +62,129 @@ Item {
     }
 
     function wakeOsd() {
+        if (root.modalOverlayActive) return;
         osdVisible = true;
         osdHideTimer.restart();
+    }
+
+    function showHud(iconName, labelText, ratioOpt) {
+        if (osdLoader.item && typeof osdLoader.item.showHudFeedback === "function") {
+            osdLoader.item.showHudFeedback(iconName, labelText, ratioOpt !== undefined ? ratioOpt : -1);
+        }
+    }
+
+    function fallbackMatchingPlayerAction(qtKey, qtModifiers) {
+        var nonShiftMods = qtModifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
+        if (nonShiftMods !== 0) return "";
+        var hasShift = (qtModifiers & Qt.ShiftModifier) !== 0;
+        if (!hasShift) {
+            if (qtKey === Qt.Key_Space) return "play_pause";
+            if (qtKey === Qt.Key_K) return "play_pause_alt";
+            if (qtKey === Qt.Key_Left) return "seek_back_short";
+            if (qtKey === Qt.Key_Right) return "seek_fwd_short";
+            if (qtKey === Qt.Key_J) return "seek_back_med";
+            if (qtKey === Qt.Key_L) return "seek_fwd_med";
+            if (qtKey === Qt.Key_Up) return "volume_up";
+            if (qtKey === Qt.Key_Down) return "volume_down";
+            if (qtKey === Qt.Key_M) return "mute";
+            if (qtKey === Qt.Key_F) return "fullscreen";
+            if (qtKey === Qt.Key_S) return "subtitles";
+            if (qtKey === Qt.Key_N) return "next_episode";
+        } else {
+            if (qtKey === Qt.Key_Left) return "seek_back_long";
+            if (qtKey === Qt.Key_Right) return "seek_fwd_long";
+        }
+        return "";
+    }
+
+    function executePlayerAction(actionId) {
+        if (!mpvController) return false;
+        if (actionId === "play_pause" || actionId === "play_pause_alt") {
+            var willPause = !mpvController.paused;
+            mpvController.togglePause();
+            root.wakeOsd();
+            root.showHud(willPause ? "pause" : "play_arrow", willPause ? "Paused" : "Playing");
+            return true;
+        }
+        if (actionId === "seek_back_short") {
+            mpvController.seekRelative(-5);
+            root.wakeOsd();
+            root.showHud("replay_5", "-5s");
+            return true;
+        }
+        if (actionId === "seek_fwd_short") {
+            mpvController.seekRelative(5);
+            root.wakeOsd();
+            root.showHud("forward_5", "+5s");
+            return true;
+        }
+        if (actionId === "seek_back_med") {
+            mpvController.seekRelative(-10);
+            root.wakeOsd();
+            root.showHud("replay_10", "-10s");
+            return true;
+        }
+        if (actionId === "seek_fwd_med") {
+            mpvController.seekRelative(10);
+            root.wakeOsd();
+            root.showHud("forward_10", "+10s");
+            return true;
+        }
+        if (actionId === "seek_back_long") {
+            mpvController.seekRelative(-30);
+            root.wakeOsd();
+            root.showHud("replay_30", "-30s");
+            return true;
+        }
+        if (actionId === "seek_fwd_long") {
+            mpvController.seekRelative(30);
+            root.wakeOsd();
+            root.showHud("forward_30", "+30s");
+            return true;
+        }
+        if (actionId === "volume_up") {
+            var nextUp = Math.min(150, mpvController.volume + 5);
+            mpvController.setVolume(nextUp);
+            root.wakeOsd();
+            root.showHud("volume_up", "Volume " + Math.round(nextUp) + "%", nextUp / 150.0);
+            return true;
+        }
+        if (actionId === "volume_down") {
+            var nextDown = Math.max(0, mpvController.volume - 5);
+            mpvController.setVolume(nextDown);
+            root.wakeOsd();
+            root.showHud(nextDown <= 0 ? "volume_off" : "volume_down",
+                         "Volume " + Math.round(nextDown) + "%", nextDown / 150.0);
+            return true;
+        }
+        if (actionId === "mute") {
+            var nextMute = !mpvController.muted;
+            mpvController.setMuted(nextMute);
+            root.wakeOsd();
+            root.showHud(nextMute ? "volume_off" : "volume_up",
+                         nextMute ? "Muted" : ("Volume " + Math.round(mpvController.volume) + "%"),
+                         nextMute ? 0.0 : (mpvController.volume / 150.0));
+            return true;
+        }
+        if (actionId === "fullscreen") {
+            root.toggleFullscreen();
+            root.wakeOsd();
+            return true;
+        }
+        if (actionId === "subtitles") {
+            var nextSub = !mpvController.subVisible;
+            mpvController.setSubVisible(nextSub);
+            root.wakeOsd();
+            root.showHud(nextSub ? "subtitles" : "subtitles_off",
+                         nextSub ? "Subtitles On" : "Subtitles Off");
+            return true;
+        }
+        if (actionId === "next_episode" && playbackCoordinator && playbackCoordinator.nextEpisodeReady) {
+            playbackCoordinator.playNextEpisode();
+            root.wakeOsd();
+            return true;
+        }
+        return false;
     }
 
     function toggleFullscreen() {
@@ -100,6 +223,41 @@ Item {
         return false;
     }
 
+    function recomputeModalOverlay() {
+        var anyModal = false;
+        for (var i = 0; i < osdOverlayRepeater.count; ++i) {
+            var ld = osdOverlayRepeater.itemAt(i);
+            if (ld && ld.item && ld.item.capturesKeys === true) {
+                anyModal = true;
+                break;
+            }
+        }
+        modalOverlayActive = anyModal;
+    }
+
+    function tryCloseModalOverlay() {
+        var closed = false;
+        for (var i = 0; i < osdOverlayRepeater.count; ++i) {
+            var ld = osdOverlayRepeater.itemAt(i);
+            if (ld && ld.item && ld.item.capturesKeys === true) {
+                if (typeof ld.item.closeModal === "function") {
+                    ld.item.closeModal();
+                } else {
+                    ld.item.capturesKeys = false;
+                }
+                closed = true;
+            }
+        }
+        recomputeModalOverlay();
+        return closed;
+    }
+
+    onModalOverlayActiveChanged: {
+        if (modalOverlayActive && osdLoader.item && osdLoader.item.hasOwnProperty("activePopup")) {
+            osdLoader.item.activePopup = "";
+        }
+    }
+
     Timer {
         id: osdHideTimer
         interval: 3000
@@ -115,17 +273,19 @@ Item {
         target: mpvController
         function onPausedChanged() {
             if (mpvController.paused) {
-                root.osdVisible = true;
+                if (!root.modalOverlayActive) {
+                    root.osdVisible = true;
+                }
                 osdHideTimer.stop();
             } else {
                 osdHideTimer.restart();
             }
         }
         function onVolumeChanged() {
-            if (root.active) root.wakeOsd();
+            if (root.active && !root.modalOverlayActive) root.wakeOsd();
         }
         function onMutedChanged() {
-            if (root.active) root.wakeOsd();
+            if (root.active && !root.modalOverlayActive) root.wakeOsd();
         }
         function onHandleChanged() {
             root.syncOsdTheme();
@@ -195,10 +355,25 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
-                acceptedButtons: Qt.LeftButton
-                cursorShape: root.osdVisible ? Qt.ArrowCursor : Qt.BlankCursor
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: (root.osdVisible || root.modalOverlayActive)
+                             ? Qt.ArrowCursor : Qt.BlankCursor
                 onPositionChanged: root.wakeOsd()
-                onClicked: {
+                onClicked: function(mouse) {
+                    if (mouse.button === Qt.RightButton) {
+                        root.forceActiveFocus();
+                        if (root.tryCloseModalOverlay()) {
+                            return;
+                        }
+                        if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
+                            osdLoader.item.activePopup = "";
+                        }
+                        return;
+                    }
+                    if (root.tryCloseModalOverlay()) {
+                        root.forceActiveFocus();
+                        return;
+                    }
                     var closedQuickChat = root.tryCloseOverlayQuickChat();
                     root.forceActiveFocus();
                     root.wakeOsd();
@@ -211,7 +386,8 @@ Item {
                     }
                     singleClickTimer.restart();
                 }
-                onDoubleClicked: {
+                onDoubleClicked: function(mouse) {
+                    if (mouse.button !== Qt.LeftButton) return;
                     singleClickTimer.stop();
                     root.toggleFullscreen();
                 }
@@ -258,6 +434,11 @@ Item {
                     if (item.hasOwnProperty("activeSidebarId")) {
                         item.activeSidebarId = Qt.binding(function() { return root.activeSidebarId; });
                     }
+                    if (item.hasOwnProperty("modalOverlayActive")) {
+                        item.modalOverlayActive = Qt.binding(function() {
+                            return root.modalOverlayActive;
+                        });
+                    }
                 }
 
                 Connections {
@@ -274,6 +455,7 @@ Item {
             Repeater {
                 id: osdOverlayRepeater
                 model: root.pluginManager ? root.pluginManager.activeOsdOverlays : []
+                onCountChanged: Qt.callLater(root.recomputeModalOverlay)
                 delegate: Loader {
                     id: overlayLoader
                     required property var modelData
@@ -285,16 +467,35 @@ Item {
                         };
                         setSource(modelData.qmlUrl, props);
                     }
+                    Component.onDestruction: Qt.callLater(root.recomputeModalOverlay)
                     onLoaded: {
                         if (item && item.hasOwnProperty("theme")) {
                             item.theme = Qt.binding(function() { return root.theme; });
                         }
+                        if (item && item.hasOwnProperty("seekHover")) {
+                            item.seekHover = Qt.binding(function() {
+                                var o = osdLoader.item;
+                                return {
+                                    active: Boolean(o && o.seekHoverActive && root.osdVisible && !root.modalOverlayActive),
+                                    ratio: (o && o.seekHoverRatio !== undefined) ? Number(o.seekHoverRatio) : 0.0,
+                                    seconds: (o && o.seekHoverSeconds !== undefined) ? Number(o.seekHoverSeconds) : 0.0,
+                                    anchorX: (o && o.seekHoverX !== undefined) ? Number(o.seekHoverX) : 0.0,
+                                    anchorY: (o && o.seekHoverY !== undefined) ? Number(o.seekHoverY) : 0.0,
+                                    osdWidth: root.width,
+                                    osdHeight: root.height
+                                };
+                            });
+                        }
+                        root.recomputeModalOverlay();
                     }
                     Connections {
                         target: overlayLoader.item
                         ignoreUnknownSignals: true
                         function onReleaseFocusRequested() {
                             if (root.active) root.forceActiveFocus();
+                        }
+                        function onCapturesKeysChanged() {
+                            root.recomputeModalOverlay();
                         }
                     }
                 }
@@ -394,84 +595,47 @@ Item {
             return;
         }
 
-        var nonMods = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
-        if (nonMods === 0 && !event.isAutoRepeat &&
-            (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-            if (root.tryOpenOverlayQuickChat()) {
-                event.accepted = true;
-                return;
+        // 1. Active modal plugin overlay (e.g. SubDL search/picker): absorb shortcut keys unobstructed.
+        if (root.modalOverlayActive) {
+            if (event.key === Qt.Key_Escape && !event.isAutoRepeat) {
+                if (root.tryCloseModalOverlay()) {
+                    root._ignoreNextEscapeRelease = true;
+                    root.forceActiveFocus();
+                }
             }
-        }
-
-        root.wakeOsd();
-        if (root.pluginManager && root.pluginManager.dispatchKeyEvent(event.key, event.modifiers)) {
             event.accepted = true;
             return;
         }
-        var hasExplicit = mpvController.hasExplicitInputBinding(event.key, event.modifiers, event.text);
-        if (hasExplicit) {
-            if (mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
-                event.accepted = true;
-                return;
-            }
-        }
-        var nonShiftMods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
-        if (nonShiftMods === 0) {
-            if (event.key === Qt.Key_Space || event.key === Qt.Key_K) {
-                mpvController.togglePause();
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_Left) {
-                mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? -30 : -5);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_Right) {
-                mpvController.seekRelative((event.modifiers & Qt.ShiftModifier) ? 30 : 5);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_J) {
-                mpvController.seekRelative(-10);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_L) {
-                mpvController.seekRelative(10);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_Up) {
-                mpvController.setVolume(mpvController.volume + 5);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_Down) {
-                mpvController.setVolume(mpvController.volume - 5);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_M) {
-                mpvController.setMuted(!mpvController.muted);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_F) {
-                root.toggleFullscreen();
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_S) {
-                mpvController.setSubVisible(!mpvController.subVisible);
-                event.accepted = true;
-                return;
-            } else if (event.key === Qt.Key_N && playbackCoordinator.nextEpisodeReady) {
-                playbackCoordinator.playNextEpisode();
-                event.accepted = true;
-                return;
-            }
-        }
-        if (!hasExplicit && mpvController.handleKeyInput(event.key, event.modifiers, event.text)) {
+
+        var popupOpen = Boolean(osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0);
+
+        // 2. Enabled Relay plugin actions (Syncplay quick chat yields automatically when popup/modal owns key).
+        if (!popupOpen && root.pluginManager &&
+            root.pluginManager.dispatchPlayerKeyEvent(event.key, event.modifiers, event.text, event.isAutoRepeat)) {
             event.accepted = true;
+            return;
+        }
+
+        // 3. Rebindable Relay player shortcuts.
+        var actionId = root.pluginManager
+            ? root.pluginManager.matchingPlayerAction(event.key, event.modifiers, event.text)
+            : root.fallbackMatchingPlayerAction(event.key, event.modifiers);
+        if (actionId.length > 0 && root.executePlayerAction(actionId)) {
+            event.accepted = true;
+            return;
         }
     }
 
     Keys.onReleased: function(event) {
         if (event.key === Qt.Key_Escape && !event.isAutoRepeat) {
             event.accepted = true;
-            if (root.tryCloseOverlayQuickChat()) {
+            if (root._ignoreNextEscapeRelease) {
+                root._ignoreNextEscapeRelease = false;
+                return;
+            }
+            if (root.tryCloseModalOverlay()) {
+                root.forceActiveFocus();
+            } else if (root.tryCloseOverlayQuickChat()) {
                 root.forceActiveFocus();
             } else if (osdLoader.item && osdLoader.item.activePopup && osdLoader.item.activePopup.length > 0) {
                 osdLoader.item.activePopup = "";

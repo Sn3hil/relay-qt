@@ -58,6 +58,11 @@ struct PluginManifest {
 /// Resolves relativePath strictly inside rootDir (blocks .. traversal and absolute paths).
 QString resolveContainedPath(const QString &rootDir, const QString &relativePath);
 
+/// Resolves an existing or new relative or absolute candidate path strictly inside rootDir.
+QString resolveContainedAbsoluteOrRelativePath(const QString &rootDir,
+                                               const QString &candidatePath,
+                                               bool allowRootSelf = false);
+
 bool parsePluginManifest(const QString &pluginDir,
                          bool isBuiltin,
                          PluginManifest *outManifest,

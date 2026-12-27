@@ -9,8 +9,12 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJSEngine>
+#include <QJSValue>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -243,6 +247,279 @@ private slots:
 
         pm.setPluginEnabled(QStringLiteral("com.test.echo"), false);
         QVERIFY(!pm.isSidecarRunning(QStringLiteral("com.test.echo")));
+    }
+
+    void exercisesExtendedGenericPluginSdkProcessHttpStorageAndSubtitleForwarding() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString builtInDir = dir.filePath(QStringLiteral("builtin"));
+        const QString userDir = dir.filePath(QStringLiteral("user"));
+        const QString dataRoot = dir.filePath(QStringLiteral("data"));
+        QDir().mkpath(builtInDir);
+        QDir().mkpath(userDir);
+
+        // Plugin with process + network + storage + player permissions
+        writeTextFile(userDir + QStringLiteral("/sdk-test/ui/Overlay.qml"), "import QtQuick\nItem {}\n");
+        writeTextFile(userDir + QStringLiteral("/sdk-test/manifest.json"),
+                      "{"
+                      "\"id\":\"com.test.sdk\","
+                      "\"name\":\"SDK Test\","
+                      "\"version\":\"1.0.0\","
+                      "\"type\":\"extension\","
+                      "\"defaultEnabled\":true,"
+                      "\"permissions\":[\"player.read\",\"player.control\",\"storage\",\"network\",\"process\",\"ui.osd\"],"
+                      "\"ui\":{\"osdOverlay\":{\"qml\":\"ui/Overlay.qml\",\"slot\":\"seekPreview\"}}"
+                      "}");
+
+        // Limited plugin without process or storage permissions
+        writeTextFile(userDir + QStringLiteral("/limited/manifest.json"),
+                      "{"
+                      "\"id\":\"com.test.limited\","
+                      "\"name\":\"Limited\","
+                      "\"version\":\"1.0.0\","
+                      "\"type\":\"extension\","
+                      "\"defaultEnabled\":true,"
+                      "\"permissions\":[\"player.read\"]"
+                      "}");
+
+        // Loopback HTTP server supporting subtitle download, HTTP 404, PK zip, and multipart upload
+        QTcpServer httpServer;
+        QVERIFY(httpServer.listen(QHostAddress::LocalHost, 0));
+        QByteArray lastMultipartBody;
+        connect(&httpServer, &QTcpServer::newConnection, this, [&]() {
+            while (QTcpSocket *sock = httpServer.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, buf, &lastMultipartBody]() {
+                    buf->append(sock->readAll());
+                    const int hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdrs = buf->left(hdrEnd);
+                    int contentLen = 0;
+                    for (const QByteArray &line : hdrs.split('\n')) {
+                        const QByteArray low = line.toLower();
+                        if (low.startsWith("content-length:")) {
+                            contentLen = low.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+
+                    const QByteArray firstLine = hdrs.split('\n').first().trimmed();
+                    const QByteArray reqBody = buf->mid(hdrEnd + 4, contentLen);
+                    QByteArray resp;
+                    if (firstLine.startsWith("GET /sub.srt ")) {
+                        const QByteArray srt = "1\n00:00:01,000 --> 00:00:02,000\nHello Relay\n";
+                        resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+                               QByteArray::number(srt.size()) + "\r\nConnection: close\r\n\r\n" + srt;
+                    } else if (firstLine.startsWith("GET /zip ")) {
+                        const QByteArray pk("PK\x03\x04zipbytes", 12);
+                        resp = "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: " +
+                               QByteArray::number(pk.size()) + "\r\nConnection: close\r\n\r\n" + pk;
+                    } else if (firstLine.startsWith("GET /missing ")) {
+                        const QByteArray nf("{\"message\":\"Not Found\"}");
+                        resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: " +
+                               QByteArray::number(nf.size()) + "\r\nConnection: close\r\n\r\n" + nf;
+                    } else if (firstLine.startsWith("POST /upload ")) {
+                        lastMultipartBody = reqBody;
+                        const QByteArray ok("{\"status\":\"success\"}");
+                        resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                               QByteArray::number(ok.size()) + "\r\nConnection: close\r\n\r\n" + ok;
+                    }
+                    sock->write(resp);
+                    sock->disconnectFromHost();
+                });
+                connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
+            }
+        });
+
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        cfg.setServerUrl(QStringLiteral("http://127.0.0.1:9"));
+        auto store = std::make_shared<MemorySecretStore>();
+        AuthManager auth(&cfg, store);
+        RelayClient client(&cfg, &auth);
+        MpvController mpv(&cfg);
+        PlaybackCoordinator playback(&client, &mpv);
+        AppController app(&cfg, &auth, &client, &playback);
+        ThemeManager themeMgr(&cfg);
+        PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
+        pm.setDirectories(builtInDir, userDir, dataRoot);
+
+        QCOMPARE(pm.activeOsdOverlays().size(), 1);
+        QCOMPARE(pm.activeOsdOverlays().first().toMap().value(QStringLiteral("slot")).toString(),
+                 QStringLiteral("seekPreview"));
+
+        auto *bridge = qobject_cast<PluginBridge *>(pm.bridgeForPlugin(QStringLiteral("com.test.sdk")));
+        QVERIFY(bridge != nullptr);
+        auto *limited = qobject_cast<PluginBridge *>(pm.bridgeForPlugin(QStringLiteral("com.test.limited")));
+        QVERIFY(limited != nullptr);
+
+        // 1. Metadata forwarding (filename, year, tmdbId) via PlaybackCoordinator -> PluginPlayerProxy
+        PlayRequest req;
+        req.kind = MediaKind::Movie;
+        req.accountId = 1;
+        req.torrentId = 2;
+        req.fileId = 3;
+        req.title = QStringLiteral("Dune: Part Two");
+        req.filename = QStringLiteral("Dune.Part.Two.2024.2160p.WEB-DL.x265-GRP.mkv");
+        req.year = QStringLiteral("2024");
+        req.tmdbId = 693134;
+        playback.startPlayback(req);
+
+        QCOMPARE(bridge->player()->filename(), req.filename);
+        QCOMPARE(bridge->player()->year(), QStringLiteral("2024"));
+        QCOMPARE(bridge->player()->tmdbId(), 693134);
+        playback.stopPlayback();
+
+        // 2. Storage text, append, remove, resolveFilePath & containment
+        QVERIFY(!bridge->storage()->writeText(QStringLiteral("../escape.txt"), QStringLiteral("nope")));
+        QVERIFY(bridge->storage()->resolveFilePath(QStringLiteral("../escape.txt")).isEmpty());
+        QVERIFY(bridge->storage()->writeText(QStringLiteral("notes/sample.txt"), QStringLiteral("line1\n")));
+        QVERIFY(bridge->storage()->writeText(QStringLiteral("notes/sample.txt"), QStringLiteral("line2\n"), {}, true));
+        QCOMPARE(bridge->storage()->readText(QStringLiteral("notes/sample.txt")), QStringLiteral("line1\nline2\n"));
+        const QString containedPath = bridge->storage()->resolveFilePath(QStringLiteral("notes/sample.txt"));
+        QVERIFY(!containedPath.isEmpty());
+        QVERIFY(QFileInfo::exists(containedPath));
+
+        // 3. External subtitle containment check
+        const QVariantMap badSub = bridge->player()->addExternalSubtitle(QStringLiteral("/etc/passwd"));
+        QCOMPARE(badSub.value(QStringLiteral("ok")).toBool(), false);
+        const QVariantMap okSub = bridge->player()->addExternalSubtitle(
+            QStringLiteral("notes/sample.txt"), QStringLiteral("Relay Sub"), QStringLiteral("en"));
+        QCOMPARE(okSub.value(QStringLiteral("ok")).toBool(), true);
+        QCOMPARE(okSub.value(QStringLiteral("path")).toString(), containedPath);
+
+        // Download subtitle to storage, test 404 doesn't write file, test PK zip inspection, test multipart upload
+        QJSEngine js;
+        QJSValue apiVal = js.newQObject(bridge);
+        QJSEngine::setObjectOwnership(bridge, QJSEngine::CppOwnership);
+        js.globalObject().setProperty(QStringLiteral("pluginApi"), apiVal);
+        js.globalObject().setProperty(QStringLiteral("limitedApi"), js.newQObject(limited));
+        QJSEngine::setObjectOwnership(limited, QJSEngine::CppOwnership);
+        js.globalObject().setProperty(QStringLiteral("baseUrl"),
+                                      QStringLiteral("http://127.0.0.1:%1").arg(httpServer.serverPort()));
+
+        // Verify process + storage denial on limited plugin
+        QJSValue denyProc = js.evaluate(QStringLiteral(
+            "var deniedRes = null;"
+            "limitedApi.process.run('cat', ['notes/sample.txt'], {}, function(r) { deniedRes = r; });"
+        ));
+        QVERIFY(!denyProc.isError());
+        QTRY_VERIFY(js.globalObject().property(QStringLiteral("deniedRes")).isObject());
+        QCOMPARE(js.globalObject().property(QStringLiteral("deniedRes")).property(QStringLiteral("ok")).toBool(), false);
+
+        // Run cat inside plugin storage cleanly
+        const QString catBin = QStandardPaths::findExecutable(QStringLiteral("cat"));
+        if (!catBin.isEmpty()) {
+            QJSValue procRes = js.evaluate(QStringLiteral(
+                "var catOut = null;"
+                "pluginApi.process.run('cat', ['notes/sample.txt'], { timeoutMs: 5000 }, function(r) { catOut = r; });"
+            ));
+            QVERIFY(!procRes.isError());
+            QTRY_VERIFY(js.globalObject().property(QStringLiteral("catOut")).isObject());
+            QCOMPARE(js.globalObject().property(QStringLiteral("catOut")).property(QStringLiteral("ok")).toBool(), true);
+            QCOMPARE(js.globalObject().property(QStringLiteral("catOut")).property(QStringLiteral("stdout")).toString(),
+                     QStringLiteral("line1\nline2\n"));
+        }
+
+        // Download subtitle to storage, test 404 doesn't write file, test PK zip inspection, test multipart upload
+        QJSValue httpEval = js.evaluate(QStringLiteral(
+            "var dlOk = null, dlMiss = null, dlZip = null, upOk = null;"
+            "pluginApi.http.downloadToFile({ url: baseUrl + '/sub.srt' }, 'subs/test.srt', function(r) { dlOk = r; });"
+            "pluginApi.http.downloadToFile({ url: baseUrl + '/missing' }, 'subs/miss.srt', function(r) { dlMiss = r; });"
+            "pluginApi.http.downloadToFile({ url: baseUrl + '/zip' }, 'subs/zip.srt', function(r) { dlZip = r; });"
+            "pluginApi.http.request({"
+            "  method: 'POST',"
+            "  url: baseUrl + '/upload',"
+            "  multipartFields: { api_token: 'tok123' },"
+            "  multipartFiles: [{ name: 'file', path: 'notes/sample.txt', filename: 'clip.txt' }]"
+            "}, function(err, body, status) { upOk = { err: err, body: body, status: status }; });"
+        ));
+        QVERIFY(!httpEval.isError());
+
+        QTRY_VERIFY(js.globalObject().property(QStringLiteral("dlOk")).isObject());
+        QTRY_VERIFY(js.globalObject().property(QStringLiteral("dlMiss")).isObject());
+        QTRY_VERIFY(js.globalObject().property(QStringLiteral("dlZip")).isObject());
+        QTRY_VERIFY(js.globalObject().property(QStringLiteral("upOk")).isObject());
+
+        QCOMPARE(js.globalObject().property(QStringLiteral("dlOk")).property(QStringLiteral("ok")).toBool(), true);
+        QCOMPARE(bridge->storage()->exists(QStringLiteral("subs/test.srt")), true);
+        QCOMPARE(js.globalObject().property(QStringLiteral("dlMiss")).property(QStringLiteral("ok")).toBool(), false);
+        QCOMPARE(bridge->storage()->exists(QStringLiteral("subs/miss.srt")), false);
+        QCOMPARE(js.globalObject().property(QStringLiteral("dlZip")).property(QStringLiteral("headerHex"))
+                     .toString().left(4),
+                 QStringLiteral("504b"));
+        QCOMPARE(js.globalObject().property(QStringLiteral("upOk")).property(QStringLiteral("status")).toInt(), 200);
+        QVERIFY(lastMultipartBody.contains("tok123"));
+        QVERIFY(lastMultipartBody.contains("line1\nline2\n"));
+        QVERIFY(bridge->storage()->remove(QStringLiteral("subs/test.srt")));
+        QCOMPARE(bridge->storage()->exists(QStringLiteral("subs/test.srt")), false);
+    }
+
+    void discoversDefaultBuiltinPluginsAndValidatesSubdlLogic() {
+        const QString builtInDir = PluginManager::defaultBuiltInPluginsDir();
+        QVERIFY2(QFileInfo::exists(builtInDir), qPrintable(builtInDir));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<MemorySecretStore>();
+        AuthManager auth(&cfg, store);
+        RelayClient client(&cfg, &auth);
+        MpvController mpv(&cfg);
+        PlaybackCoordinator playback(&client, &mpv);
+        AppController app(&cfg, &auth, &client, &playback);
+        ThemeManager themeMgr(&cfg);
+        PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
+        pm.setDirectories(builtInDir, dir.filePath(QStringLiteral("user")), dir.filePath(QStringLiteral("data")));
+
+        // Default built-in plugins: syncplay, thumbfast, subdl, mpv-recognize (+ slate-glass theme)
+        for (const QString &expectedId : {
+                 QStringLiteral("relay.builtin.syncplay"),
+                 QStringLiteral("relay.builtin.thumbfast"),
+                 QStringLiteral("relay.builtin.subdl"),
+                 QStringLiteral("relay.builtin.recognize"),
+             }) {
+            QVERIFY2(pm.isPluginEnabled(expectedId), qPrintable(expectedId));
+        }
+
+        // Verify SubDL JS filename parsing, release scoring, and unpack_files expansion
+        QFile jsFile(QDir(builtInDir).filePath(QStringLiteral("subdl/ui/subdlLogic.js")));
+        QVERIFY(jsFile.open(QIODevice::ReadOnly | QIODevice::Text));
+        QString jsSrc = QString::fromUtf8(jsFile.readAll());
+        jsSrc.replace(QStringLiteral(".pragma library"), QString());
+
+        QJSEngine js;
+        QJSValue res = js.evaluate(jsSrc);
+        QVERIFY2(!res.isError(), qPrintable(res.toString()));
+
+        QJSValue det = js.evaluate(QStringLiteral(
+            "detectFromPlayer({"
+            "  filename: 'Dune.Part.Two.2024.2160p.WEB-DL.x265-GRP.mkv',"
+            "  title: 'Dune: Part Two',"
+            "  year: '2024',"
+            "  tmdbId: 693134,"
+            "  mediaType: 'movie',"
+            "  streamUrl: 'https://cdn.example.invalid/stream/download?token=opaque'"
+            "})"
+        ));
+        QCOMPARE(det.property(QStringLiteral("good")).toBool(), true);
+        QCOMPARE(det.property(QStringLiteral("title")).toString(), QStringLiteral("Dune Part Two"));
+        QCOMPARE(det.property(QStringLiteral("year")).toInt(), 2024);
+        QCOMPARE(det.property(QStringLiteral("tmdbId")).toInt(), 693134);
+        QCOMPARE(det.property(QStringLiteral("queryText")).toString(), QStringLiteral("Dune Part Two 2024"));
+
+        QJSValue rows = js.evaluate(QStringLiteral(
+            "buildRows(["
+            "  { subtitlePage: '/subtitle/111', author: 'a', release_name: 'Other.CAM.x264', language: 'en', hi: false },"
+            "  { subtitlePage: '/subtitle/222', author: 'b', language: 'en', unpack_files: ["
+            "      { file_n_id: 9, url: '/subtitle/222/9.srt', name: 'Dune.Part.Two.2024.2160p.WEB-DL.x265-GRP.srt', format: 'srt', language: 'en', hi: false }"
+            "  ]}"
+            "], { season: null, episode: null }, 'Dune.Part.Two.2024.2160p.WEB-DL.x265-GRP', ['en'], false)"
+        ));
+        QCOMPARE(rows.property(QStringLiteral("length")).toInt(), 2);
+        QCOMPARE(rows.property(0).property(QStringLiteral("nid")).toString(), QStringLiteral("222"));
+        QVERIFY(rows.property(0).property(QStringLiteral("score")).toInt() >
+                rows.property(1).property(QStringLiteral("score")).toInt());
     }
 
 private:

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 namespace relay::core {
 
@@ -25,6 +27,7 @@ class Config final : public QObject {
     Q_PROPERTY(QString serverUrl READ serverUrl WRITE setServerUrl NOTIFY serverUrlChanged)
     Q_PROPERTY(QString themeId READ themeId WRITE setThemeId NOTIFY themeIdChanged)
     Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
+    Q_PROPERTY(bool dynamicBannerColors READ dynamicBannerColors WRITE setDynamicBannerColors NOTIFY dynamicBannerColorsChanged)
     Q_PROPERTY(int mpvConfigMode READ mpvConfigModeInt WRITE setMpvConfigModeInt NOTIFY mpvConfigChanged)
     Q_PROPERTY(QString mpvCustomConfigPath READ mpvCustomConfigPath WRITE setMpvCustomConfigPath NOTIFY mpvConfigChanged)
     Q_PROPERTY(QString mpvHwdec READ mpvHwdec WRITE setMpvHwdec NOTIFY mpvConfigChanged)
@@ -33,6 +36,7 @@ class Config final : public QObject {
     Q_PROPERTY(QString mpvSubLang READ mpvSubLang WRITE setMpvSubLang NOTIFY mpvConfigChanged)
     Q_PROPERTY(QString mpvAudioLang READ mpvAudioLang WRITE setMpvAudioLang NOTIFY mpvConfigChanged)
     Q_PROPERTY(QStringList mpvExtraOptions READ mpvExtraOptions WRITE setMpvExtraOptions NOTIFY mpvConfigChanged)
+    Q_PROPERTY(QVariantMap playerKeybinds READ playerKeybindsVariant NOTIFY playerKeybindsChanged)
 
 public:
     explicit Config(QString configFilePath = defaultConfigFilePath(), QObject *parent = nullptr);
@@ -58,6 +62,9 @@ public:
 
     double uiScale() const { return uiScale_; }
     void setUiScale(double scale);
+
+    bool dynamicBannerColors() const { return dynamicBannerColors_; }
+    void setDynamicBannerColors(bool enabled);
 
     MpvConfigMode mpvConfigMode() const { return mpvConfigMode_; }
     void setMpvConfigMode(MpvConfigMode mode);
@@ -85,6 +92,12 @@ public:
     QStringList mpvExtraOptions() const { return mpvExtraOptions_; }
     void setMpvExtraOptions(const QStringList &options);
 
+    Q_INVOKABLE QString playerKeybind(const QString &actionId) const;
+    Q_INVOKABLE void setPlayerKeybind(const QString &actionId, const QString &keybind);
+    Q_INVOKABLE void resetPlayerKeybind(const QString &actionId);
+    Q_INVOKABLE void resetAllPlayerKeybinds();
+    QVariantMap playerKeybindsVariant() const;
+
     bool isPluginEnabled(const QString &pluginId, bool defaultValue = false) const;
     void setPluginEnabled(const QString &pluginId, bool enabled);
 
@@ -95,7 +108,9 @@ signals:
     void serverUrlChanged();
     void themeIdChanged();
     void uiScaleChanged();
+    void dynamicBannerColorsChanged();
     void mpvConfigChanged();
+    void playerKeybindsChanged();
 
 private:
     QString configFilePath_;
@@ -103,6 +118,7 @@ private:
     AuthMethod authMethod_ = AuthMethod::None;
     QString themeId_ = QStringLiteral("relay-noir");
     double uiScale_ = 1.0;
+    bool dynamicBannerColors_ = true;
 
     MpvConfigMode mpvConfigMode_ = MpvConfigMode::Builtin;
     QString mpvCustomConfigPath_;
@@ -112,6 +128,7 @@ private:
     QString mpvSubLang_ = QStringLiteral("eng,en");
     QString mpvAudioLang_;
     QStringList mpvExtraOptions_;
+    QJsonObject playerKeybinds_;
 
     QJsonObject enabledPlugins_;
     QJsonObject pluginSettings_;

@@ -9,10 +9,14 @@ Item {
     required property var appController
     property bool macTitlebarOverlay: false
     property string movieGroupKey: ""
+    readonly property real backdropHeight: Math.max(
+        460, Math.min(Math.round(root.width * 9 / 16), Math.max(root.height * 0.72, 540), 680))
 
     signal backRequested()
     signal openMovie(string groupKey)
     signal selectVersionRequested(string title, string year, var versions)
+
+    onMovieGroupKeyChanged: scroller.contentY = 0
 
     readonly property var movieData: {
         if (!movieGroupKey || movieGroupKey.length === 0) return null;
@@ -73,15 +77,16 @@ Item {
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(430, Math.min(560, theme.sp(530)))
+                Layout.preferredHeight: root.backdropHeight
 
                 Image {
                     id: backdropRaw
                     anchors.fill: parent
                     source: root.movieData ? appController.thumbnailSource(root.movieData.backdropUrl || root.movieData.posterUrl) : ""
                     fillMode: Image.PreserveAspectCrop
+                    verticalAlignment: Image.AlignTop
                     asynchronous: true
-                    sourceSize: Qt.size(1280, 720)
+                    sourceSize: Qt.size(1920, 1080)
                     visible: false
                 }
 

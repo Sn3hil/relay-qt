@@ -19,6 +19,9 @@ struct PlayRequest {
     int torrentId = 0;
     int fileId = 0;
     QString title;
+    QString filename;
+    QString year;
+    int tmdbId = 0;
     QString showTitle;
     int seasonNumber = 0;
     int episodeNumber = 0;
@@ -37,6 +40,9 @@ class PlaybackCoordinator final : public QObject {
     Q_PROPERTY(bool loading READ isLoading NOTIFY stateChanged)
     Q_PROPERTY(QString currentTitle READ currentTitle NOTIFY mediaMetadataChanged)
     Q_PROPERTY(QString currentSubtitle READ currentSubtitle NOTIFY mediaMetadataChanged)
+    Q_PROPERTY(QString currentFilename READ currentFilename NOTIFY mediaMetadataChanged)
+    Q_PROPERTY(QString currentYear READ currentYear NOTIFY mediaMetadataChanged)
+    Q_PROPERTY(int currentTmdbId READ currentTmdbId NOTIFY mediaMetadataChanged)
     Q_PROPERTY(QString currentStreamUrl READ currentStreamUrl NOTIFY mediaMetadataChanged)
     Q_PROPERTY(bool nextEpisodeReady READ hasNextEpisode NOTIFY nextEpisodeChanged)
     Q_PROPERTY(QString nextEpisodeLabel READ nextEpisodeLabel NOTIFY nextEpisodeChanged)
@@ -56,6 +62,9 @@ public:
     PlayRequest currentRequest() const { return currentRequest_; }
     QString currentTitle() const { return currentRequest_.title; }
     QString currentSubtitle() const { return currentRequest_.subtitle; }
+    QString currentFilename() const { return currentRequest_.filename; }
+    QString currentYear() const { return currentRequest_.year; }
+    int currentTmdbId() const { return currentRequest_.tmdbId; }
     QString currentStreamUrl() const { return currentStreamUrl_; }
     bool hasNextEpisode() const { return prefetchedNext_.has_value() && prefetchedNext_->exists; }
     QString nextEpisodeLabel() const;

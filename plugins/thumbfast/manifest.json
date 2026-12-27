@@ -1,0 +1,59 @@
+{
+  "id": "relay.builtin.thumbfast",
+  "name": "Seek Thumbnails",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "type": "extension",
+  "author": "Relay Built-in",
+  "description": "Displays live seekbar thumbnail previews during hover using ffmpeg frame extraction and local caching.",
+  "defaultEnabled": true,
+  "permissions": [
+    "player.read",
+    "storage",
+    "process",
+    "ui.osd"
+  ],
+  "settingsSchema": [
+    {
+      "key": "maxHeight",
+      "type": "int",
+      "label": "Thumbnail Height (px)",
+      "min": 80,
+      "max": 280,
+      "step": 10,
+      "default": 148
+    },
+    {
+      "key": "bucketSeconds",
+      "type": "int",
+      "label": "Timestamp Bucket Step (s)",
+      "description": "Frames are quantized and cached by this interval for instant scrubbing.",
+      "min": 1,
+      "max": 30,
+      "step": 1,
+      "default": 5
+    },
+    {
+      "key": "debounceMs",
+      "type": "int",
+      "label": "Hover Extraction Delay (ms)",
+      "min": 40,
+      "max": 500,
+      "step": 20,
+      "default": 140
+    },
+    {
+      "key": "ffmpegPath",
+      "type": "string",
+      "label": "ffmpeg Executable",
+      "placeholder": "ffmpeg",
+      "default": "ffmpeg"
+    }
+  ],
+  "ui": {
+    "osdOverlay": {
+      "qml": "ui/ThumbnailPreview.qml",
+      "slot": "seekPreview"
+    }
+  }
+}

@@ -40,6 +40,9 @@ private slots:
             cfg.setMpvSubLang(QStringLiteral("jpn,eng"));
             cfg.setMpvAudioLang(QStringLiteral("jpn"));
             cfg.setMpvExtraOptions({QStringLiteral("deband=yes"), QStringLiteral("scale=ewa_lanczos")});
+            cfg.setDynamicBannerColors(false);
+            cfg.setPlayerKeybind(QStringLiteral("subtitles"), QStringLiteral("C"));
+            cfg.setPlayerKeybind(QStringLiteral("mute"), QStringLiteral(""));
             cfg.setPluginEnabled(QStringLiteral("builtin.syncplay"), true);
             cfg.setPluginSettingValue(QStringLiteral("builtin.syncplay"), QStringLiteral("room"),
                                       QStringLiteral("movie-night"));
@@ -63,6 +66,11 @@ private slots:
         QCOMPARE(reloaded.mpvAudioLang(), QStringLiteral("jpn"));
         QCOMPARE(reloaded.mpvExtraOptions(),
                  (QStringList{QStringLiteral("deband=yes"), QStringLiteral("scale=ewa_lanczos")}));
+        QCOMPARE(reloaded.dynamicBannerColors(), false);
+        QCOMPARE(reloaded.playerKeybind(QStringLiteral("subtitles")), QStringLiteral("c"));
+        QCOMPARE(reloaded.playerKeybind(QStringLiteral("mute")), QString());
+        reloaded.resetPlayerKeybind(QStringLiteral("mute"));
+        QCOMPARE(reloaded.playerKeybind(QStringLiteral("mute")), QStringLiteral("m"));
         QCOMPARE(reloaded.isPluginEnabled(QStringLiteral("builtin.syncplay"), false), true);
         QCOMPARE(reloaded.pluginSettings(QStringLiteral("builtin.syncplay"))
                      .value(QStringLiteral("room"))
@@ -81,6 +89,7 @@ private slots:
 
         Config cfg(path);
         QCOMPARE(cfg.themeId(), QStringLiteral("relay-noir"));
+        QCOMPARE(cfg.dynamicBannerColors(), true);
         QCOMPARE(cfg.serverUrl(), QStringLiteral("https://relay.kshiyo.dpdns.org"));
     }
 

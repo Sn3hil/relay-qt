@@ -1,4 +1,5 @@
 #include "core/Config.h"
+#include "core/KeybindUtils.h"
 #include "core/Log.h"
 
 #include <QDir>
@@ -102,6 +103,9 @@ bool Config::load() {
         const double rawScale = root.value(QStringLiteral("uiScale")).toDouble(1.0);
         uiScale_ = std::isfinite(rawScale) ? std::clamp(rawScale, 0.75, 1.50) : 1.0;
     }
+    if (root.contains(QStringLiteral("dynamicBannerColors"))) {
+        dynamicBannerColors_ = root.value(QStringLiteral("dynamicBannerColors")).toBool(true);
+    }
 
     const QJsonObject mpv = root.value(QStringLiteral("mpv")).toObject();
     mpvConfigMode_ = mpvModeFromString(mpv.value(QStringLiteral("mode")).toString());
@@ -124,6 +128,7 @@ bool Config::load() {
             if (!line.isEmpty()) mpvExtraOptions_.append(line);
         }
     }
+    playerKeybinds_ = root.value(QStringLiteral("playerKeybinds")).toObject();
 
     enabledPlugins_ = root.value(QStringLiteral("enabledPlugins")).toObject();
     pluginSettings_ = root.value(QStringLiteral("pluginSettings")).toObject();
@@ -153,7 +158,9 @@ bool Config::save() const {
     root.insert(QStringLiteral("authMethod"), authMethodToString(authMethod_));
     root.insert(QStringLiteral("themeId"), themeId_);
     root.insert(QStringLiteral("uiScale"), uiScale_);
+    root.insert(QStringLiteral("dynamicBannerColors"), dynamicBannerColors_);
     root.insert(QStringLiteral("mpv"), mpv);
+    root.insert(QStringLiteral("playerKeybinds"), playerKeybinds_);
     root.insert(QStringLiteral("enabledPlugins"), enabledPlugins_);
     root.insert(QStringLiteral("pluginSettings"), pluginSettings_);
 
@@ -201,6 +208,13 @@ void Config::setUiScale(double scale) {
     uiScale_ = clamped;
     save();
     emit uiScaleChanged();
+}
+
+void Config::setDynamicBannerColors(bool enabled) {
+    if (enabled == dynamicBannerColors_) return;
+    dynamicBannerColors_ = enabled;
+    save();
+    emit dynamicBannerColorsChanged();
 }
 
 void Config::setMpvConfigMode(MpvConfigMode mode) {
@@ -270,6 +284,56 @@ void Config::setMpvExtraOptions(const QStringList &options) {
     mpvExtraOptions_ = cleaned;
     save();
     emit mpvConfigChanged();
+}
+
+QString Config::playerKeybind(const QString &actionId) const {
+    if (playerKeybinds_.contains(actionId)) {
+        const QString raw = playerKeybinds_.value(actionId).toString().trimmed();
+        return raw.isEmpty() ? QString() : KeybindUtils::normalizeQtKey(raw);
+    }
+    for (const auto &def : KeybindUtils::defaultPlayerShortcuts()) {
+        if (def.id == actionId) {
+            return KeybindUtils::normalizeQtKey(def.defaultKeybind);
+        }
+    }
+    return {};
+}
+
+void Config::setPlayerKeybind(const QString &actionId, const QString &keybind) {
+    const QString id = actionId.trimmed();
+    if (id.isEmpty()) return;
+    const QString normalized = keybind.trimmed().isEmpty()
+        ? QString()
+        : KeybindUtils::normalizeQtKey(keybind);
+    if (playerKeybinds_.contains(id) && playerKeybinds_.value(id).toString() == normalized) {
+        return;
+    }
+    playerKeybinds_.insert(id, normalized);
+    save();
+    emit playerKeybindsChanged();
+}
+
+void Config::resetPlayerKeybind(const QString &actionId) {
+    const QString id = actionId.trimmed();
+    if (id.isEmpty() || !playerKeybinds_.contains(id)) return;
+    playerKeybinds_.remove(id);
+    save();
+    emit playerKeybindsChanged();
+}
+
+void Config::resetAllPlayerKeybinds() {
+    if (playerKeybinds_.isEmpty()) return;
+    playerKeybinds_ = QJsonObject();
+    save();
+    emit playerKeybindsChanged();
+}
+
+QVariantMap Config::playerKeybindsVariant() const {
+    QVariantMap out;
+    for (const auto &def : KeybindUtils::defaultPlayerShortcuts()) {
+        out.insert(def.id, playerKeybind(def.id));
+    }
+    return out;
 }
 
 bool Config::isPluginEnabled(const QString &pluginId, bool defaultValue) const {

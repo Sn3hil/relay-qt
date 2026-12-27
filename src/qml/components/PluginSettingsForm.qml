@@ -28,7 +28,13 @@ ColumnLayout {
             required property var modelData
             readonly property string fieldKey: modelData.key || ""
             readonly property string fieldType: modelData.type || "string"
+            readonly property string pluginId: pluginApi ? String(pluginApi.id || "") : ""
             property var currentValue: pluginApi ? pluginApi.settings.get(fieldKey) : modelData.default
+            readonly property var keyConflicts: {
+                var _watch = pluginManager ? pluginManager.keybindConflicts : null;
+                if (fieldType !== "keybind" || !pluginManager || !pluginId || !currentValue) return [];
+                return pluginManager.conflictsForPluginSetting(pluginId, fieldKey, String(currentValue));
+            }
             property bool recordingKey: false
             property bool showSecret: false
             property bool selectOpen: false
@@ -512,7 +518,9 @@ ColumnLayout {
                         height: 36
                         radius: 10
                         color: fieldItem.recordingKey ? theme.surfaceActiveRow : theme.surfaceElevated
-                        border.color: fieldItem.recordingKey ? theme.accent : theme.surfaceBorder
+                        border.color: fieldItem.recordingKey
+                                      ? theme.accent
+                                      : (fieldItem.keyConflicts.length > 0 ? "#F5B942" : theme.surfaceBorder)
                         border.width: 1
                         focus: fieldItem.recordingKey
                         onActiveFocusChanged: if (!activeFocus) fieldItem.recordingKey = false
@@ -522,7 +530,9 @@ ColumnLayout {
                             anchors.centerIn: parent
                             text: fieldItem.recordingKey
                                   ? "Press shortcut..."
-                                  : (String(fieldItem.currentValue || "") || "Unbound")
+                                  : (fieldItem.currentValue
+                                     ? (pluginManager ? pluginManager.formatDisplayKey(String(fieldItem.currentValue)) : String(fieldItem.currentValue))
+                                     : "Unbound")
                             textFormat: Text.PlainText
                             color: theme.textPrimary
                             font.pixelSize: 13
@@ -578,6 +588,26 @@ ColumnLayout {
                                 if (pluginApi) pluginApi.settings.set(fieldKey, "");
                             }
                         }
+                    }
+                }
+
+                RowLayout {
+                    visible: fieldType === "keybind" && fieldItem.keyConflicts.length > 0
+                    Layout.fillWidth: true
+                    spacing: 6
+                    MaterialIcon {
+                        icon: "warning"
+                        size: 14
+                        color: "#F5B942"
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: fieldItem.keyConflicts.length > 0 ? String(fieldItem.keyConflicts[0].summary || "") : ""
+                        textFormat: Text.PlainText
+                        color: "#F5B942"
+                        font.family: theme.fontFamilyBody
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
                     }
                 }
             }

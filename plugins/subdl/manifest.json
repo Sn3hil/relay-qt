@@ -1,0 +1,82 @@
+{
+  "id": "relay.builtin.subdl",
+  "name": "SubDL Subtitles",
+  "version": "1.0.0",
+  "apiVersion": "1.0",
+  "type": "extension",
+  "author": "Relay Built-in",
+  "description": "Search and download matching subtitles from SubDL directly in the player overlay using filename & metadata detection.",
+  "defaultEnabled": true,
+  "permissions": [
+    "player.read",
+    "player.control",
+    "storage",
+    "network",
+    "ui.osd"
+  ],
+  "settingsSchema": [
+    {
+      "key": "apiKey",
+      "type": "secret",
+      "label": "SubDL API Key",
+      "description": "Required v2 API key from subdl.com.",
+      "placeholder": "Enter SubDL API key",
+      "default": ""
+    },
+    {
+      "key": "languages",
+      "type": "string",
+      "label": "Subtitle Languages",
+      "description": "Comma-separated ISO codes in priority order (e.g. en,es,ja).",
+      "placeholder": "en",
+      "default": "en"
+    },
+    {
+      "key": "preferHi",
+      "type": "bool",
+      "label": "Prefer Hearing Impaired (SDH)",
+      "default": false
+    },
+    {
+      "key": "subsPerPage",
+      "type": "int",
+      "label": "Results Per Search",
+      "min": 5,
+      "max": 100,
+      "step": 5,
+      "default": 30
+    },
+    {
+      "key": "searchHotkey",
+      "type": "keybind",
+      "label": "Auto-Detect & Search Shortcut",
+      "default": "Ctrl+U"
+    },
+    {
+      "key": "manualHotkey",
+      "type": "keybind",
+      "label": "Manual Query Search Shortcut",
+      "default": "Ctrl+Shift+U"
+    }
+  ],
+  "actions": [
+    {
+      "id": "subdl_search",
+      "label": "Search SubDL Subtitles",
+      "settingKey": "searchHotkey",
+      "defaultKeybind": "Ctrl+U"
+    },
+    {
+      "id": "subdl_manual",
+      "label": "Manual SubDL Search",
+      "settingKey": "manualHotkey",
+      "defaultKeybind": "Ctrl+Shift+U"
+    }
+  ],
+  "ui": {
+    "osdOverlay": {
+      "qml": "ui/SubdlOverlay.qml",
+      "slot": "topRight"
+    }
+  }
+}
