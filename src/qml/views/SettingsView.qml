@@ -12,6 +12,7 @@ Item {
     required property var mpvController
     property var themeManager: null
     property var pluginManager: null
+    property bool macTitlebarOverlay: false
 
     property string activeCategory: "account"
     property string expandedPluginId: ""
@@ -78,7 +79,7 @@ Item {
 
     Item {
         anchors.fill: parent
-        anchors.topMargin: Math.max(76, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
+        anchors.topMargin: Math.max(76, Math.max(36, theme.sp(42)) + (root.macTitlebarOverlay ? 50 : 24))
 
         ColumnLayout {
             anchors.horizontalCenter: parent.horizontalCenter

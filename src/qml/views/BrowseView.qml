@@ -7,6 +7,7 @@ Item {
     id: root
     required property var theme
     required property var appController
+    property bool macTitlebarOverlay: false
     property string mode: "movies"
     property int heroIndex: 0
     property bool navScrolled: false
@@ -586,7 +587,7 @@ Item {
 
             Item {
                 visible: root.featuredSlides.length === 0
-                Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
+                Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (root.macTitlebarOverlay ? 50 : 24))
             }
 
             ColumnLayout {
@@ -1075,7 +1076,7 @@ Item {
 
                 Item {
                     visible: root.featuredSlides.length === 0 || root.moviesFiltered
-                    Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
+                    Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (root.macTitlebarOverlay ? 50 : 24))
                 }
 
                 Text {
@@ -1248,7 +1249,7 @@ Item {
 
                 Item {
                     visible: root.featuredSlides.length === 0 || root.showsFiltered
-                    Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (Qt.platform.os === "osx" && root.width < 660 ? 50 : 24))
+                    Layout.preferredHeight: Math.max(68, Math.max(36, theme.sp(42)) + (root.macTitlebarOverlay ? 50 : 24))
                 }
 
                 Text {

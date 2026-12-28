@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <clocale>
+#include <cmath>
 #include <cstring>
 
 namespace relay::player {
@@ -23,6 +24,9 @@ enum ObservedProp : quint64 {
     PropDuration,
     PropPause,
     PropPausedForCache,
+    PropDemuxerCacheTime,
+    PropDemuxerCacheDuration,
+    PropDemuxerCacheState,
     PropVolume,
     PropMute,
     PropSpeed,
@@ -168,6 +172,9 @@ void MpvController::initMpv() {
     mpv_observe_property(mpv_, PropDuration, "duration", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv_, PropPause, "pause", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv_, PropPausedForCache, "paused-for-cache", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv_, PropDemuxerCacheTime, "demuxer-cache-time", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropDemuxerCacheDuration, "demuxer-cache-duration", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, PropDemuxerCacheState, "demuxer-cache-state", MPV_FORMAT_NODE);
     mpv_observe_property(mpv_, PropVolume, "volume", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv_, PropMute, "mute", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv_, PropSpeed, "speed", MPV_FORMAT_DOUBLE);
@@ -418,6 +425,7 @@ void MpvController::loadStream(const QString &url, double startSeconds) {
 
     position_ = 0.0;
     duration_ = 0.0;
+    resetCacheState();
     emit positionChanged(0.0);
     emit durationChanged(0.0);
 
@@ -468,6 +476,7 @@ void MpvController::stop() {
     position_ = 0.0;
     duration_ = 0.0;
     buffering_ = false;
+    resetCacheState();
     emit positionChanged(0.0);
     emit durationChanged(0.0);
     emit bufferingChanged(false);
@@ -828,6 +837,40 @@ void MpvController::handlePropertyChange(quint64 userdata, int format, void *dat
             }
         }
         break;
+    case PropDemuxerCacheTime:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double raw = *static_cast<double *>(data);
+            const double val = std::isfinite(raw) ? std::max(0.0, raw) : 0.0;
+            if ((val == 0.0) != (cachedEndTime_ == 0.0) || std::abs(val - cachedEndTime_) >= 0.25) {
+                cachedEndTime_ = val;
+                emit cacheChanged();
+            }
+        } else if (format == MPV_FORMAT_NONE && cachedEndTime_ != 0.0) {
+            cachedEndTime_ = 0.0;
+            emit cacheChanged();
+        }
+        break;
+    case PropDemuxerCacheDuration:
+        if (format == MPV_FORMAT_DOUBLE) {
+            const double raw = *static_cast<double *>(data);
+            const double val = std::isfinite(raw) ? std::max(0.0, raw) : 0.0;
+            if ((val == 0.0) != (cachedDuration_ == 0.0) || std::abs(val - cachedDuration_) >= 0.25) {
+                cachedDuration_ = val;
+                emit cacheChanged();
+            }
+        } else if (format == MPV_FORMAT_NONE && cachedDuration_ != 0.0) {
+            cachedDuration_ = 0.0;
+            emit cacheChanged();
+        }
+        break;
+    case PropDemuxerCacheState:
+        if (format == MPV_FORMAT_NODE) {
+            parseCacheState(data);
+        } else if (format == MPV_FORMAT_NONE && !cachedRanges_.isEmpty()) {
+            cachedRanges_.clear();
+            emit cacheChanged();
+        }
+        break;
     case PropVolume:
         if (format == MPV_FORMAT_DOUBLE) {
             const double val = *static_cast<double *>(data);
@@ -1033,6 +1076,63 @@ void MpvController::parseChapterList(const void *mpvNodePtr) {
         chapters_.append(entry);
     }
     emit chaptersChanged();
+}
+
+void MpvController::resetCacheState() {
+    const bool hadState = cachedEndTime_ != 0.0 || cachedDuration_ != 0.0 || !cachedRanges_.isEmpty();
+    cachedEndTime_ = 0.0;
+    cachedDuration_ = 0.0;
+    cachedRanges_.clear();
+    if (hadState) {
+        emit cacheChanged();
+    }
+}
+
+void MpvController::parseCacheState(const void *mpvNodePtr) {
+    QVariantList nextRanges;
+    const auto *node = static_cast<const mpv_node *>(mpvNodePtr);
+    if (node && node->format == MPV_FORMAT_NODE_MAP && node->u.list) {
+        const mpv_node_list *map = node->u.list;
+        for (int i = 0; i < map->num; ++i) {
+            if (!map->keys[i] || std::strcmp(map->keys[i], "seekable-ranges") != 0) continue;
+            const mpv_node &rangesNode = map->values[i];
+            if (rangesNode.format != MPV_FORMAT_NODE_ARRAY || !rangesNode.u.list) break;
+            const mpv_node_list *arr = rangesNode.u.list;
+            nextRanges.reserve(arr->num);
+            for (int j = 0; j < arr->num; ++j) {
+                const mpv_node &item = arr->values[j];
+                if (item.format != MPV_FORMAT_NODE_MAP || !item.u.list) continue;
+                const mpv_node_list *rMap = item.u.list;
+                const double start = mpvMapDouble(rMap, "start", -1.0);
+                const double end = mpvMapDouble(rMap, "end", -1.0);
+                if (!std::isfinite(start) || !std::isfinite(end) || end <= start) continue;
+                QVariantMap range;
+                range.insert(QStringLiteral("start"), std::max(0.0, start));
+                range.insert(QStringLiteral("end"), end);
+                nextRanges.append(range);
+            }
+            break;
+        }
+    }
+
+    bool changed = (nextRanges.size() != cachedRanges_.size());
+    if (!changed) {
+        for (int i = 0; i < nextRanges.size(); ++i) {
+            const QVariantMap a = nextRanges.at(i).toMap();
+            const QVariantMap b = cachedRanges_.at(i).toMap();
+            if (std::abs(a.value(QStringLiteral("start")).toDouble() -
+                         b.value(QStringLiteral("start")).toDouble()) >= 0.25 ||
+                std::abs(a.value(QStringLiteral("end")).toDouble() -
+                         b.value(QStringLiteral("end")).toDouble()) >= 0.25) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed) {
+        cachedRanges_ = std::move(nextRanges);
+        emit cacheChanged();
+    }
 }
 
 }

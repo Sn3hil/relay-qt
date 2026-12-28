@@ -71,7 +71,7 @@ Rectangle {
     height: outerHeight
     radius: splitMode ? Math.round(outerHeight / 2) : Math.round(height / 2)
     color: splitMode ? "transparent" : theme.navPillBg
-    border.color: splitMode ? "transparent" : "#40FFFFFF"
+    border.color: splitMode ? "transparent" : "#FFFFFF"
     border.width: splitMode ? 0 : 1
     clip: false
 
@@ -157,8 +157,8 @@ Rectangle {
         width: root.navCapsuleWidth
         height: root.tabHeight + root.navPad * 2
         radius: height / 2
-        color: root.splitMode ? theme.navPillBg : "#16000000"
-        border.color: root.splitMode ? "#40FFFFFF" : "transparent"
+        color: root.splitMode ? theme.navPillBg : "transparent"
+        border.color: root.splitMode ? "#FFFFFF" : "transparent"
         border.width: root.splitMode ? 1 : 0
 
         Behavior on anchors.leftMargin {
@@ -250,9 +250,9 @@ Rectangle {
                                         tabLabel.implicitWidth + tabPad)
                         height: root.tabHeight
                         radius: height / 2
-                        color: (!isActive && tabHover.containsMouse) ? "#24000000" : "transparent"
+                        color: (!isActive && tabHover.containsMouse) ? "#24FFFFFF" : "transparent"
                         border.color: tabBtn.activeFocus
-                                      ? (theme.usingHeroAccent ? theme.selectionRing : (isActive ? "#FFFFFF" : "#B0000000"))
+                                      ? (theme.usingHeroAccent ? theme.selectionRing : "#FFFFFF")
                                       : "transparent"
                         border.width: tabBtn.activeFocus ? 2 : 0
                         scale: tabHover.pressed ? 0.95 : 1.0
@@ -320,7 +320,7 @@ Rectangle {
         height: root.tabHeight + root.actionsPad * 2
         radius: height / 2
         color: root.splitMode ? theme.navPillBg : "transparent"
-        border.color: root.splitMode ? "#40FFFFFF" : "transparent"
+        border.color: root.splitMode ? "#FFFFFF" : "transparent"
         border.width: root.splitMode ? 1 : 0
 
         Behavior on anchors.rightMargin {
@@ -434,8 +434,8 @@ Rectangle {
                 width: root.btnSize
                 height: root.btnSize
                 radius: height / 2
-                color: searchBtnHover.containsMouse ? "#28000000" : "transparent"
-                border.color: searchBtn.activeFocus ? (theme.usingHeroAccent ? theme.selectionRing : "#FF000000") : "transparent"
+                color: searchBtnHover.containsMouse ? "#28FFFFFF" : "transparent"
+                border.color: searchBtn.activeFocus ? (theme.usingHeroAccent ? theme.selectionRing : "#FFFFFF") : "transparent"
                 border.width: searchBtn.activeFocus ? 2 : 0
                 scale: searchBtnHover.pressed ? 0.90 : 1.0
                 activeFocusOnTab: true
@@ -484,8 +484,8 @@ Rectangle {
                 width: root.btnSize
                 height: root.btnSize
                 radius: height / 2
-                color: syncBtnHover.containsMouse ? "#28000000" : "transparent"
-                border.color: refreshBtn.activeFocus ? (theme.usingHeroAccent ? theme.selectionRing : "#FF000000") : "transparent"
+                color: syncBtnHover.containsMouse ? "#28FFFFFF" : "transparent"
+                border.color: refreshBtn.activeFocus ? (theme.usingHeroAccent ? theme.selectionRing : "#FFFFFF") : "transparent"
                 border.width: refreshBtn.activeFocus ? 2 : 0
                 scale: syncBtnHover.pressed ? 0.90 : 1.0
                 activeFocusOnTab: true

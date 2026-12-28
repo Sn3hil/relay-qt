@@ -1249,6 +1249,21 @@ Item {
 
                 readonly property real durationSec: player ? Math.max(0.0, player.duration) : 0.0
                 readonly property real positionSec: player ? Math.max(0.0, player.position) : 0.0
+                readonly property real cachedSec: {
+                    if (!player) return 0.0;
+                    if (player.cachedDuration > 0.0) return player.cachedDuration;
+                    if (player.cachedEndTime > positionSec) return player.cachedEndTime - positionSec;
+                    return 0.0;
+                }
+                readonly property var cachedSegments: {
+                    if (!player || durationSec <= 0) return [];
+                    var ranges = player.cachedRanges || [];
+                    if (ranges.length > 0) return ranges;
+                    if (player.cachedEndTime > positionSec) {
+                        return [{ start: positionSec, end: player.cachedEndTime }];
+                    }
+                    return [];
+                }
                 readonly property real progressRatio: root.scrubbing
                     ? root.scrubRatio
                     : (durationSec > 0 ? Math.max(0.0, Math.min(1.0, positionSec / durationSec)) : 0.0)
@@ -1271,6 +1286,25 @@ Item {
                         }
                     }
 
+                    Repeater {
+                        model: seekArea.cachedSegments
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property real startRatio: seekArea.durationSec > 0
+                                ? Math.max(0.0, Math.min(1.0, Number(modelData.start || 0) / seekArea.durationSec))
+                                : 0.0
+                            readonly property real endRatio: seekArea.durationSec > 0
+                                ? Math.max(startRatio, Math.min(1.0, Number(modelData.end || 0) / seekArea.durationSec))
+                                : 0.0
+                            objectName: "seekCachedSegment"
+                            x: parent.width * startRatio
+                            width: Math.max(0, parent.width * (endRatio - startRatio))
+                            height: parent.height
+                            radius: height / 2
+                            color: "#66FFFFFF"
+                        }
+                    }
+
                     Rectangle {
                         height: parent.height
                         width: parent.width * seekArea.progressRatio
@@ -1279,42 +1313,22 @@ Item {
                     }
                 }
 
-                Item {
+                Rectangle {
+                    objectName: "seekThumb"
                     anchors.verticalCenter: seekTrack.verticalCenter
                     x: Math.max(0, Math.min(seekArea.width, seekArea.dotCenterX)) - width / 2
-                    width: 28
-                    height: 28
+                    width: 13
+                    height: 13
+                    radius: width / 2
+                    color: theme.osdAccent
+                    opacity: (seekMouse.containsMouse || root.scrubbing) ? 1.0 : 0.0
+                    visible: opacity > 0.01
 
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 28
-                        height: 28
-                        radius: 14
-                        color: theme.osdAccent
-                        opacity: (seekMouse.containsMouse || root.scrubbing) ? 0.16 : 0.10
-                    }
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 18
-                        height: 18
-                        radius: 9
-                        color: theme.osdAccent
-                        opacity: (seekMouse.containsMouse || root.scrubbing) ? 0.28 : 0.18
-                    }
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: (seekMouse.containsMouse || root.scrubbing) ? 13 : 10
-                        height: width
-                        radius: width / 2
-                        color: theme.osdAccent
-                        Behavior on width {
-                            NumberAnimation {
-                                duration: theme.animFast
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: theme.curveMicro
-                            }
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: theme.animFast
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: theme.curveMicro
                         }
                     }
                 }
@@ -1550,6 +1564,17 @@ Item {
                     font.pixelSize: theme.sp(12)
                     Layout.leftMargin: 4
                     elide: Text.ElideRight
+                }
+
+                Text {
+                    objectName: "cachedDurationText"
+                    visible: !root.compactLayout && Boolean(player && appController) && seekArea.cachedSec >= 0.5
+                    text: appController ? ("Cached " + appController.formatDuration(seekArea.cachedSec)) : ""
+                    textFormat: Text.PlainText
+                    color: "#99FFFFFF"
+                    font.family: theme.fontFamilyBody
+                    font.pixelSize: theme.sp(11)
+                    Layout.leftMargin: 10
                 }
 
                 Item { Layout.fillWidth: true }

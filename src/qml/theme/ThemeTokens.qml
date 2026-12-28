@@ -45,10 +45,10 @@ QtObject {
     readonly property color surfaceDialogBorder: tok("surfaceDialogBorder", "#363639")
     readonly property color surfaceBorderStrong: tok("surfaceBorderStrong", "#66666E")
 
-    readonly property color navPillBg: tok("navPillBg", "#D8E2E2E6")
-    readonly property color navActivePill: tok("navActivePill", "#030303")
+    readonly property color navPillBg: tok("navPillBg", "#00000000")
+    readonly property color navActivePill: tok("navActivePill", "#26FFFFFF")
     readonly property color navActiveText: tok("navActiveText", "#FFFFFF")
-    readonly property color navInactiveText: tok("navInactiveText", "#030303")
+    readonly property color navInactiveText: tok("navInactiveText", "#D4D4DC")
 
     readonly property color modalScrim: tok("modalScrim", "#9E000000")
     readonly property color primaryCtaBg: tok("primaryCtaBg", "#FFFFFF")

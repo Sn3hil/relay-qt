@@ -30,6 +30,7 @@ Item {
             backdropUrl: m.backdropUrl || "",
             overview: m.overview || "",
             versionCount: m.versionCount || 1,
+            sizeFormatted: m.sizeFormatted || "",
             accountId: m.primaryAccountId || 0,
             torrentId: m.primaryTorrentId || 0,
             fileId: m.primaryFileId || 0
@@ -228,6 +229,7 @@ Item {
                         }
 
                         Text {
+                            objectName: "movieMetaText"
                             visible: text.length > 0
                             text: root.movieData ? root.movieData.year : ""
                             textFormat: Text.PlainText
@@ -251,7 +253,7 @@ Item {
                         }
 
                         RowLayout {
-                            spacing: 14
+                            spacing: 16
                             Layout.topMargin: 8
 
                             Rectangle {
@@ -323,6 +325,28 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.triggerPlay()
+                                }
+                            }
+
+                            Rectangle {
+                                visible: Boolean(root.movieData && root.movieData.versionCount === 1 && root.movieData.sizeFormatted.length > 0)
+                                implicitWidth: movieFileSizeText.implicitWidth + 24
+                                implicitHeight: Math.max(32, theme.sp(34))
+                                radius: implicitHeight / 2
+                                color: "#1AFFFFFF"
+                                border.color: "#40FFFFFF"
+                                border.width: 1
+
+                                Text {
+                                    id: movieFileSizeText
+                                    objectName: "movieFileSizeText"
+                                    anchors.centerIn: parent
+                                    text: root.movieData ? root.movieData.sizeFormatted : ""
+                                    textFormat: Text.PlainText
+                                    color: theme.textSecondary
+                                    font.family: theme.fontFamilyBody
+                                    font.pixelSize: theme.sp(13)
+                                    font.weight: Font.Medium
                                 }
                             }
                         }

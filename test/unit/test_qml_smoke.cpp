@@ -236,6 +236,68 @@ private slots:
         QCoreApplication::processEvents();
         delete osdItem;
 
+        QQmlComponent mockPlayerComp(&engine);
+        mockPlayerComp.setData(R"QML(
+import QtQuick
+QtObject {
+    property bool paused: false
+    property bool buffering: false
+    property double position: 20
+    property double duration: 100
+    property double cachedEndTime: 55
+    property double cachedDuration: 35
+    property var cachedRanges: [{ start: 0, end: 55 }, { start: 70, end: 90 }]
+    property double volume: 100
+    property bool muted: false
+    property double speed: 1.0
+    property double brightness: 0
+    property double contrast: 0
+    property double gamma: 0
+    property double saturation: 0
+    property double hue: 0
+    property double subPos: 100
+    property double audioDelay: 0
+    property double subDelay: 0
+    property bool subVisible: true
+    property var audioTracks: []
+    property var subtitleTracks: []
+    property var chapters: []
+    property int activeSubtitleTrack: 0
+    property string aspectRatioLabel: "Auto"
+}
+)QML", QUrl());
+        QVERIFY2(mockPlayerComp.isReady(), qPrintable(mockPlayerComp.errorString()));
+        QObject *mockPlayer = mockPlayerComp.create();
+        QVERIFY(mockPlayer != nullptr);
+        auto *wideOsd = qobject_cast<QQuickItem *>(osdComp.createWithInitialProperties({
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 720},
+            {QStringLiteral("player"), QVariant::fromValue(mockPlayer)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("sidebars"), QVariantList()},
+        }));
+        QVERIFY(wideOsd != nullptr);
+        QCoreApplication::processEvents();
+        auto findItemsByName = [](QQuickItem *rootItem, const QString &name) {
+            QList<QQuickItem *> out;
+            QList<QQuickItem *> stack{rootItem};
+            while (!stack.isEmpty()) {
+                QQuickItem *cur = stack.takeLast();
+                if (cur->objectName() == name) out.append(cur);
+                for (QQuickItem *k : cur->childItems()) stack.append(k);
+            }
+            return out;
+        };
+        const auto cachedLabels = findItemsByName(wideOsd, QStringLiteral("cachedDurationText"));
+        QCOMPARE(cachedLabels.size(), 1);
+        QCOMPARE(cachedLabels.first()->property("visible").toBool(), true);
+        QCOMPARE(cachedLabels.first()->property("text").toString(), QStringLiteral("Cached 00:35"));
+        const auto cachedSegs = findItemsByName(wideOsd, QStringLiteral("seekCachedSegment"));
+        QCOMPARE(cachedSegs.size(), 2);
+        QVERIFY(cachedSegs.at(0)->width() > 0.0 || cachedSegs.at(1)->width() > 0.0);
+        delete wideOsd;
+        delete mockPlayer;
+
         const QVariantList sidebars = pluginManager.activeSidebars();
         QVERIFY(!sidebars.isEmpty());
         const QVariantMap spMeta = sidebars.first().toMap();
@@ -1570,6 +1632,10 @@ Window {
         QVERIFY(leftCap != nullptr && rightCap != nullptr && activeInd != nullptr && searchBox != nullptr);
         QCOMPARE(navItem->property("splitMode").toBool(), true);
         QTRY_VERIFY(rightCap->x() > leftCap->x() + leftCap->width() + 200.0);
+        QCOMPARE(leftCap->property("color").value<QColor>().alpha(), 0);
+        QCOMPARE(rightCap->property("color").value<QColor>().alpha(), 0);
+        QCOMPARE(leftCap->property("border").value<QObject *>()->property("color").value<QColor>(), QColor(Qt::white));
+        QCOMPARE(rightCap->property("border").value<QObject *>()->property("color").value<QColor>(), QColor(Qt::white));
 
         // Scrolling down past hero triggers navScrolled -> contracts into unified pill cleanly.
         const qreal orgY = moviesGrid->property("originY").toReal();
@@ -1577,6 +1643,10 @@ Window {
         QTRY_COMPARE(bvItem->property("navScrolled").toBool(), true);
         navItem->setProperty("scrolled", true);
         QCOMPARE(navItem->property("splitMode").toBool(), false);
+        QTRY_COMPARE(navItem->property("color").value<QColor>().alpha(), 0);
+        QTRY_COMPARE(navItem->property("border").value<QObject *>()->property("color").value<QColor>(), QColor(Qt::white));
+        QTRY_COMPARE(leftCap->property("color").value<QColor>().alpha(), 0);
+        QTRY_COMPARE(rightCap->property("color").value<QColor>().alpha(), 0);
         QTRY_VERIFY_WITH_TIMEOUT(([&]() {
             return navItem->width() < 600.0 &&
                    rightCap->x() >= leftCap->x() + leftCap->width();
@@ -1608,6 +1678,88 @@ Window {
         QVERIFY(mdItem != nullptr);
         QVERIFY(mdItem->property("backdropHeight").toReal() >= 540.0);
 
+        MovieItem singleMovie;
+        singleMovie.accountId = 1;
+        singleMovie.torrentId = 900;
+        singleMovie.fileId = 1;
+        singleMovie.tmdbId = 9001;
+        singleMovie.title = QStringLiteral("Single Version Movie");
+        singleMovie.year = QStringLiteral("2025");
+        singleMovie.sizeFormatted = QStringLiteral("12.4 GB");
+
+        MovieItem multiA;
+        multiA.accountId = 1;
+        multiA.torrentId = 901;
+        multiA.fileId = 1;
+        multiA.tmdbId = 9002;
+        multiA.title = QStringLiteral("Multi Version Movie");
+        multiA.year = QStringLiteral("2024");
+        multiA.sizeFormatted = QStringLiteral("40.0 GB");
+
+        MovieItem multiB = multiA;
+        multiB.torrentId = 902;
+        multiB.sizeFormatted = QStringLiteral("8.0 GB");
+
+        appController.moviesModel()->setItems({singleMovie, multiA, multiB});
+        QQuickItem *movieMeta = findByName(mdItem, QStringLiteral("movieMetaText"));
+        QQuickItem *movieSize = findByName(mdItem, QStringLiteral("movieFileSizeText"));
+        QVERIFY(movieMeta != nullptr && movieSize != nullptr);
+
+        mdItem->setProperty("movieGroupKey", QStringLiteral("tmdb:9001"));
+        QTRY_COMPARE(movieMeta->property("text").toString(), QStringLiteral("2025"));
+        QTRY_COMPARE(movieSize->property("text").toString(), QStringLiteral("12.4 GB"));
+        QCOMPARE(movieSize->parentItem()->property("visible").toBool(), true);
+
+        mdItem->setProperty("movieGroupKey", QStringLiteral("tmdb:9002"));
+        QTRY_COMPARE(movieMeta->property("text").toString(), QStringLiteral("2024"));
+        QCOMPARE(movieSize->parentItem()->property("visible").toBool(), false);
+
+        TvShowDetails showDetails;
+        showDetails.showTitle = QStringLiteral("Size Check Show");
+        TvSeasonGroup season1;
+        season1.seasonNumber = 1;
+        TvEpisodeItem epSingle;
+        epSingle.accountId = 1;
+        epSingle.torrentId = 10;
+        epSingle.fileId = 1;
+        epSingle.seasonNumber = 1;
+        epSingle.episodeNumber = 1;
+        epSingle.episodeTitle = QStringLiteral("Solo");
+        epSingle.sizeFormatted = QStringLiteral("2.4 GB");
+        TvEpisodeItem epMultiA = epSingle;
+        epMultiA.episodeNumber = 2;
+        epMultiA.episodeTitle = QStringLiteral("Dual");
+        epMultiA.sizeFormatted = QStringLiteral("6.0 GB");
+        TvEpisodeItem epMultiB = epMultiA;
+        epMultiB.torrentId = 11;
+        epMultiB.sizeFormatted = QStringLiteral("1.5 GB");
+        season1.episodes = {epSingle, epMultiA, epMultiB};
+        showDetails.seasons = {season1};
+        appController.episodesModel()->setShowDetails(showDetails);
+
+        QQmlComponent sdComp(&engine, QUrl(QStringLiteral("qrc:/relay/views/ShowDetailsView.qml")));
+        QVERIFY2(sdComp.isReady(), qPrintable(sdComp.errorString()));
+        auto *sdItem = qobject_cast<QQuickItem *>(sdComp.createWithInitialProperties({
+            {QStringLiteral("theme"), QVariant::fromValue(themeObj)},
+            {QStringLiteral("appController"), QVariant::fromValue(&appController)},
+            {QStringLiteral("width"), 1280},
+            {QStringLiteral("height"), 832},
+        }));
+        QVERIFY(sdItem != nullptr);
+        QQuickItem *epMeta = findByName(sdItem, QStringLiteral("episodeMetaText"));
+        QQuickItem *epSize = findByName(sdItem, QStringLiteral("episodeFileSizeText"));
+        QVERIFY(epMeta != nullptr && epSize != nullptr);
+
+        sdItem->setProperty("selectedEpisodeIndex", 0);
+        QTRY_COMPARE(epMeta->property("text").toString(), QStringLiteral("Solo"));
+        QTRY_COMPARE(epSize->property("text").toString(), QStringLiteral("2.4 GB"));
+        QCOMPARE(epSize->parentItem()->property("visible").toBool(), true);
+
+        sdItem->setProperty("selectedEpisodeIndex", 1);
+        QTRY_COMPARE(epMeta->property("text").toString(), QStringLiteral("Dual"));
+        QCOMPARE(epSize->parentItem()->property("visible").toBool(), false);
+
+        delete sdItem;
         delete mdItem;
         delete navHost;
         delete bvItem;
