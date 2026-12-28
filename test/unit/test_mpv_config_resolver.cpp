@@ -161,6 +161,20 @@ private slots:
         QCOMPARE(conflicts.size(), 1);
         QCOMPARE(conflicts.first().canonicalKey, QStringLiteral("Ctrl+u"));
         QCOMPARE(conflicts.first().entries.size(), 2);
+
+#ifdef Q_OS_MACOS
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_Left, Qt::KeypadModifier), QStringLiteral("LEFT"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_Right, Qt::KeypadModifier), QStringLiteral("RIGHT"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_Up, Qt::KeypadModifier), QStringLiteral("UP"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_Down, Qt::KeypadModifier), QStringLiteral("DOWN"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_Left, Qt::ShiftModifier | Qt::KeypadModifier),
+                 QStringLiteral("Shift+LEFT"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_Home, Qt::KeypadModifier), QStringLiteral("HOME"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_End, Qt::KeypadModifier), QStringLiteral("END"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_PageUp, Qt::KeypadModifier), QStringLiteral("PGUP"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_PageDown, Qt::KeypadModifier), QStringLiteral("PGDWN"));
+        QCOMPARE(KeybindUtils::qtEventToMpvKey(Qt::Key_1, Qt::KeypadModifier), QStringLiteral("KP_1"));
+#endif
     }
 };
 

@@ -522,6 +522,36 @@ private slots:
                 rows.property(1).property(QStringLiteral("score")).toInt());
     }
 
+#ifdef Q_OS_MACOS
+    void matchesArrowPlayerShortcutsWithKeypadModifier() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Config cfg(dir.filePath(QStringLiteral("config.json")));
+        auto store = std::make_shared<MemorySecretStore>();
+        AuthManager auth(&cfg, store);
+        RelayClient client(&cfg, &auth);
+        MpvController mpv(&cfg);
+        PlaybackCoordinator playback(&client, &mpv);
+        AppController app(&cfg, &auth, &client, &playback);
+        ThemeManager themeMgr(&cfg);
+        PluginManager pm(&cfg, store, &playback, &mpv, &app, &themeMgr);
+
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Left, Qt::KeypadModifier), QStringLiteral("seek_back_short"));
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Right, Qt::KeypadModifier), QStringLiteral("seek_fwd_short"));
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Left, Qt::ShiftModifier | Qt::KeypadModifier),
+                 QStringLiteral("seek_back_long"));
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Right, Qt::ShiftModifier | Qt::KeypadModifier),
+                 QStringLiteral("seek_fwd_long"));
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Up, Qt::KeypadModifier), QStringLiteral("volume_up"));
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Down, Qt::KeypadModifier), QStringLiteral("volume_down"));
+
+        const QString recorded = PluginManager::formatKeySequence(Qt::Key_Right, Qt::KeypadModifier);
+        cfg.setPlayerKeybind(QStringLiteral("volume_up"), recorded);
+        cfg.setPlayerKeybind(QStringLiteral("seek_fwd_short"), QString());
+        QCOMPARE(pm.matchingPlayerAction(Qt::Key_Right, Qt::KeypadModifier), QStringLiteral("volume_up"));
+    }
+#endif
+
 private:
     static Config &configDummy(Config *c) { return *c; }
 };

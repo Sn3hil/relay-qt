@@ -43,6 +43,7 @@ QVariantMap movieGroupToVariantMap(const MovieGroup &g) {
         {QStringLiteral("primaryAccountId"), p.accountId},
         {QStringLiteral("primaryTorrentId"), p.torrentId},
         {QStringLiteral("primaryFileId"), p.fileId},
+        {QStringLiteral("sizeFormatted"), p.sizeFormatted},
     };
 }
 
@@ -75,6 +76,7 @@ QVariant MovieListModel::data(const QModelIndex &index, int role) const {
     case PrimaryAccountIdRole: return primary.accountId;
     case PrimaryTorrentIdRole: return primary.torrentId;
     case PrimaryFileIdRole:    return primary.fileId;
+    case SizeFormattedRole:    return primary.sizeFormatted;
     }
     return {};
 }
@@ -94,6 +96,7 @@ QHash<int, QByteArray> MovieListModel::roleNames() const {
         {PrimaryAccountIdRole, "primaryAccountId"},
         {PrimaryTorrentIdRole, "primaryTorrentId"},
         {PrimaryFileIdRole, "primaryFileId"},
+        {SizeFormattedRole, "sizeFormatted"},
     };
 }
 

@@ -93,6 +93,14 @@ private slots:
 
         cfg.setMpvVolume(88);
         QTRY_COMPARE(controller.volume(), 88.0);
+
+        QCOMPARE(controller.cachedEndTime(), 0.0);
+        QCOMPARE(controller.cachedDuration(), 0.0);
+        QVERIFY(controller.cachedRanges().isEmpty());
+        controller.stop();
+        QCOMPARE(controller.cachedEndTime(), 0.0);
+        QCOMPARE(controller.cachedDuration(), 0.0);
+        QVERIFY(controller.cachedRanges().isEmpty());
     }
 
     void systemMpvDirLoadsOnlyMpvConfAndDisablesLuaScripts() {

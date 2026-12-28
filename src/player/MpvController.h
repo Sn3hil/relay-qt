@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/Config.h"
-#include "core/KeybindConflictDetector.h"
 #include "core/MpvConfigResolver.h"
 #include "core/PlayerBackend.h"
 
@@ -34,6 +33,9 @@ class MpvController final : public relay::core::PlayerBackend {
     Q_PROPERTY(bool buffering READ isBuffering NOTIFY bufferingChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(double cachedEndTime READ cachedEndTime NOTIFY cacheChanged)
+    Q_PROPERTY(double cachedDuration READ cachedDuration NOTIFY cacheChanged)
+    Q_PROPERTY(QVariantList cachedRanges READ cachedRanges NOTIFY cacheChanged)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ isMuted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
@@ -76,6 +78,9 @@ public:
     bool isBuffering() const override { return buffering_; }
     double position() const override { return position_; }
     double duration() const override { return duration_; }
+    double cachedEndTime() const { return cachedEndTime_; }
+    double cachedDuration() const { return cachedDuration_; }
+    QVariantList cachedRanges() const { return cachedRanges_; }
 
     double volume() const { return volume_; }
     bool isMuted() const { return muted_; }
@@ -146,6 +151,7 @@ signals:
     void subVisibleChanged(bool visible);
     void tracksChanged();
     void chaptersChanged();
+    void cacheChanged();
     void configResolvedChanged();
     void aspectRatioChanged();
     void handleChanged();
@@ -183,6 +189,8 @@ private:
     void handlePropertyChange(quint64 userdata, int format, void *data);
     void parseTrackList(const void *mpvNodePtr);
     void parseChapterList(const void *mpvNodePtr);
+    void parseCacheState(const void *mpvNodePtr);
+    void resetCacheState();
 
     relay::core::Config *config_ = nullptr;
     mpv_handle *mpv_ = nullptr;
@@ -191,6 +199,9 @@ private:
     bool buffering_ = false;
     double position_ = 0.0;
     double duration_ = 0.0;
+    double cachedEndTime_ = 0.0;
+    double cachedDuration_ = 0.0;
+    QVariantList cachedRanges_;
     double volume_ = 100.0;
     bool muted_ = false;
     double speed_ = 1.0;

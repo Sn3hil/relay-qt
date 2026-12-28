@@ -324,6 +324,7 @@ Item {
                         }
 
                         Text {
+                            objectName: "episodeMetaText"
                             visible: root.activeEpisode && root.activeEpisode.episodeTitle.length > 0
                             Layout.fillWidth: true
                             text: root.activeEpisode ? root.activeEpisode.episodeTitle : ""
@@ -372,7 +373,7 @@ Item {
 
                         RowLayout {
                             visible: root.activeEpisode !== null
-                            spacing: 14
+                            spacing: 16
                             Layout.topMargin: 8
 
                             Rectangle {
@@ -443,6 +444,31 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: playEpBtn.playActive()
+                                }
+                            }
+
+                            Rectangle {
+                                visible: Boolean(root.activeEpisode &&
+                                                 root.activeEpisode.versionCount === 1 &&
+                                                 root.activeEpisode.sizeFormatted &&
+                                                 root.activeEpisode.sizeFormatted.length > 0)
+                                implicitWidth: episodeFileSizeText.implicitWidth + 24
+                                implicitHeight: Math.max(32, theme.sp(34))
+                                radius: implicitHeight / 2
+                                color: "#1AFFFFFF"
+                                border.color: "#40FFFFFF"
+                                border.width: 1
+
+                                Text {
+                                    id: episodeFileSizeText
+                                    objectName: "episodeFileSizeText"
+                                    anchors.centerIn: parent
+                                    text: root.activeEpisode ? (root.activeEpisode.sizeFormatted || "") : ""
+                                    textFormat: Text.PlainText
+                                    color: theme.textSecondary
+                                    font.family: theme.fontFamilyBody
+                                    font.pixelSize: theme.sp(13)
+                                    font.weight: Font.Medium
                                 }
                             }
                         }

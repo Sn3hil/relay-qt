@@ -251,6 +251,7 @@ ApplicationWindow {
             visible: opacity > 0.01
             theme: theme
             appController: ctxApp
+            macTitlebarOverlay: rootWindow.macTitlebarOverlay
             mode: rootWindow.activeTab
             onOpenMovie: function(groupKey) {
                 rootWindow.openMovieByKey(groupKey);
@@ -367,6 +368,7 @@ ApplicationWindow {
             mpvController: ctxMpv
             themeManager: ctxThemeManager
             pluginManager: ctxPluginManager
+            macTitlebarOverlay: rootWindow.macTitlebarOverlay
             onMoveFocusToTopNav: topNav.focusActiveTabButton()
 
             transform: Translate {
@@ -382,6 +384,57 @@ ApplicationWindow {
             Behavior on opacity {
                 NumberAnimation {
                     duration: theme.animMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: theme.curveStandard
+                }
+            }
+        }
+
+        Rectangle {
+            objectName: "topNavScrim"
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: topNav.anchors.topMargin + topNav.height + (topNav.splitMode ? 20 : 32)
+            opacity: topNav.shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            z: 40
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#B3000000" }
+                GradientStop { position: 0.45; color: "#73000000" }
+                GradientStop { position: 0.78; color: "#26000000" }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                opacity: topNav.splitMode ? 0.0 : 1.0
+                visible: opacity > 0.01
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "#D9000000" }
+                    GradientStop { position: 0.52; color: "#B3000000" }
+                    GradientStop { position: 0.80; color: "#59000000" }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 280
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+
+            Behavior on height {
+                NumberAnimation {
+                    duration: 280
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: theme.animFast
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: theme.curveStandard
                 }
@@ -408,7 +461,7 @@ ApplicationWindow {
             opacity: shown ? 1.0 : 0.0
             visible: opacity > 0.01
             anchors.top: parent.top
-            anchors.topMargin: ((rootWindow.macTitlebarOverlay && rootWindow.width < 660) ? 38 : 12) - (topNav.compactHeight ? 4 : 0)
+            anchors.topMargin: rootWindow.macTitlebarOverlay ? 38 : (topNav.compactHeight ? 8 : 12)
             anchors.horizontalCenter: parent.horizontalCenter
             z: 50
             theme: theme

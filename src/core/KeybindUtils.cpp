@@ -341,6 +341,7 @@ QString KeybindUtils::qtEventToMpvKey(int qtKey, int qtModifiers, const QString 
         case Qt::Key_Comma:    kpKey = QStringLiteral("KP_DEC"); break;
         case Qt::Key_Delete:   kpKey = QStringLiteral("KP_DEL"); break;
         case Qt::Key_Insert:   kpKey = QStringLiteral("KP_INS"); break;
+#ifndef Q_OS_MACOS
         case Qt::Key_Home:     kpKey = QStringLiteral("KP_HOME"); break;
         case Qt::Key_End:      kpKey = QStringLiteral("KP_END"); break;
         case Qt::Key_PageUp:   kpKey = QStringLiteral("KP_PGUP"); break;
@@ -349,6 +350,7 @@ QString KeybindUtils::qtEventToMpvKey(int qtKey, int qtModifiers, const QString 
         case Qt::Key_Down:     kpKey = QStringLiteral("KP_DOWN"); break;
         case Qt::Key_Left:     kpKey = QStringLiteral("KP_LEFT"); break;
         case Qt::Key_Right:    kpKey = QStringLiteral("KP_RIGHT"); break;
+#endif
         default:
             if (qtKey >= Qt::Key_0 && qtKey <= Qt::Key_9) {
                 kpKey = QStringLiteral("KP_%1").arg(qtKey - Qt::Key_0);

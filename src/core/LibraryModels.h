@@ -39,6 +39,7 @@ public:
         PrimaryAccountIdRole,
         PrimaryTorrentIdRole,
         PrimaryFileIdRole,
+        SizeFormattedRole,
     };
 
     explicit MovieListModel(QObject *parent = nullptr);

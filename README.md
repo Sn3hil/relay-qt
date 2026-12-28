@@ -73,3 +73,20 @@ open ./dist/Relay.app
 ```
 
 This runs `macdeployqt` to copy Qt, `libmpv`, and transitive `.dylib`s into `dist/Relay.app` and then ad-hoc signs it. On Homebrew Qt, `macdeployqt` prints non-fatal `Cannot resolve rpath "@rpath/QtStateMachine..."` errors and stays silent while copying and patching files — wait for it to finish rather than cancelling. If you do interrupt it, remove `dist/Relay.app` before retrying.
+
+Create a DMG installer (requires `brew install create-dmg`):
+
+```bash
+rm -rf ./dist/Relay.dmg
+create-dmg \
+  --volname "Relay" \
+  --volicon "packaging/macos/Relay.icns" \
+  --window-pos 200 120 \
+  --window-size 600 400 \
+  --icon-size 100 \
+  --icon "Relay.app" 175 190 \
+  --hide-extension "Relay.app" \
+  --app-drop-link 425 190 \
+  "./dist/Relay.dmg" \
+  "./dist/Relay.app"
+```
